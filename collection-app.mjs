@@ -1,5 +1,5 @@
 import {readAppearance,applyAppearance,mountAppearance} from "./suite-accessibility.mjs?v=1";
-import {importMatchedPurchases, pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntents, readScoutWishlist, localWishIntents} from "./transfer-queue.mjs?v=3";
+import {importMatchedPurchases, importMatchedCancellations, pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntents, readScoutWishlist, localWishIntents} from "./transfer-queue.mjs?v=4";
 import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
@@ -1513,7 +1513,10 @@ async function refreshInbox() {
         rows=await importMatchedPurchases(rows,{store,albumKey:scoutIdentity,physicalKey,sync:safePhysicalSync,
           markPending:()=>{suitePhysicalDirty=true;localStorage.setItem("accord-suite:physical-pending","1")},
           acknowledge:acknowledgeTransfers});
-      } catch(e){report("Acquisto Scout in attesa di sincronizzazione: "+e.message,true)}
+        rows=await importMatchedCancellations(rows,{store,albumKey:scoutIdentity,sync:safePhysicalSync,
+          markPending:()=>{suitePhysicalDirty=true;localStorage.setItem("accord-suite:physical-pending","1")},
+          acknowledge:acknowledgeTransfers});
+      } catch(e){report("Operazione Scout in attesa di sincronizzazione: "+e.message,true)}
 
     }
     pendingNotice.hidden = rows.length === 0;
@@ -1523,10 +1526,13 @@ async function refreshInbox() {
     for(const row of rows){
       if(row.cancelled===true){
         const key=row.format==="CD"?"cd":"vinyl";
-        const matches=store.state.physical.filter(p=>physicalKey(p.artist,p.title)===physicalKey(row.artist,row.album)&&p[key]);
+        const same=p=>scoutIdentity(p.artist,p.title)===scoutIdentity(row.artist,row.album);
+        const matches=store.state.physical.filter(p=>same(p)&&p[key]);
+        if(matches.length>1){inbox.append(node("p","Annullamento Scout: corrispondenze multiple, verifica le schede prima di riprovare."));continue;}
+        if(row.confirmedPurchase===true){inbox.append(node("p","Annullamento Scout in attesa di sincronizzazione: "+row.artist+" — "+row.album));continue;}
         if(!matches.length){
           if(!await safePhysicalSync())continue;
-          if(!store.state.physical.some(p=>physicalKey(p.artist,p.title)===physicalKey(row.artist,row.album)&&p[key])){
+          if(!store.state.physical.some(p=>same(p)&&p[key])){
             await acknowledgeTransfers([row]);continue;
           }
         }
@@ -1535,7 +1541,7 @@ async function refreshInbox() {
           if(busy||inboxBusy)return;
           const remove=confirm("Scout ha annullato questo acquisto. Rimuovere il possesso del solo "+(key==="cd"?"CD":"vinile")+"? Annulla mantiene il possesso e chiude la richiesta.");
           inboxBusy=true;
-          try{if(remove){const current=store.state.physical.find(p=>physicalKey(p.artist,p.title)===physicalKey(row.artist,row.album));if(current?.[key])store.setPhysicalFormat(current.artist,current.title,key,false);suitePhysicalDirty=true;localStorage.setItem("accord-suite:physical-pending","1");if(!await safePhysicalSync()){report("Annullamento in attesa di sincronizzazione.",true);return;}}await acknowledgeTransfers([row]);report(remove?"Possesso aggiornato.":"Possesso mantenuto.");}catch(e){report(e.message,true)}finally{inboxBusy=false;void refreshInbox()}
+          try{if(remove){const current=store.state.physical.find(p=>same(p)&&p[key]);if(current?.[key])store.setPhysicalFormat(current.artist,current.title,key,false);suitePhysicalDirty=true;localStorage.setItem("accord-suite:physical-pending","1");if(!await safePhysicalSync()){report("Annullamento in attesa di sincronizzazione.",true);return;}}await acknowledgeTransfers([row]);report(remove?"Possesso aggiornato.":"Possesso mantenuto.");}catch(e){report(e.message,true)}finally{inboxBusy=false;void refreshInbox()}
         };inbox.append(button);continue;
       }
       const button=node("button",row.artist+" — "+row.album+" · "+(row.format==="CD"?"CD":"Vinile")+" · Scegli scheda",{type:"button"});

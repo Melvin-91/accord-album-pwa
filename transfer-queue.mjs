@@ -54,7 +54,9 @@ export async function sendTransfer(artist,album,format) {
 }
 export async function pendingTransfers() {
   const [local,remote] = await Promise.all([read(own),read(peer)]);
-  return remote.box.sent.filter(x => !local.box.received.includes(x.id));
+  return remote.box.sent.filter(x => !local.box.received.includes(x.id)).map(row => row.cancelled === true
+    ? {...row, confirmedPurchase: Array.isArray(row.purchase_ids) && row.purchase_ids.some(id => typeof id === "string" && local.box.received.includes(id))}
+    : row);
 }
 export async function acknowledgeTransfers(rows) {
   await update(box => {
@@ -114,6 +116,30 @@ export async function importMatchedPurchases(rows, {store, albumKey, physicalKey
   markPending();
   if (!await sync()) return rows;
   const confirmed = matches.filter(match => match.present()).map(match => match.row);
+  await acknowledge(confirmed);
+  const ids = new Set(confirmed.map(row => row.id));
+  return rows.filter(row => !ids.has(row.id));
+}
+
+/** Undo a Scout purchase already acknowledged by Album; retain ambiguous events for review. */
+export async function importMatchedCancellations(rows, {store, albumKey, sync, markPending, acknowledge}) {
+  const matches = [];
+  for (const row of rows) {
+    if (row.cancelled !== true || row.confirmedPurchase !== true) continue;
+    const same = entry => albumKey(entry.artist, entry.title) === albumKey(row.artist, row.album);
+    const albums = store.state.albums.filter(album => albumKey(album.artist, album.name) === albumKey(row.artist, row.album));
+    const physical = store.state.physical.filter(same);
+    if (albums.length > 1 || physical.length > 1) continue;
+    const key = row.format === "CD" ? "cd" : "vinyl";
+    const [entry] = physical;
+    if (entry?.[key]) store.setPhysicalFormat(entry.artist, entry.title, key, false);
+    matches.push({row, absent: () => !store.state.physical.some(entry => same(entry) && entry[key])});
+  }
+  if (!matches.length) return rows;
+  markPending();
+  if (!await sync()) return rows;
+  const confirmed = matches.filter(match => match.absent()).map(match => match.row);
+  if (!confirmed.length) return rows;
   await acknowledge(confirmed);
   const ids = new Set(confirmed.map(row => row.id));
   return rows.filter(row => !ids.has(row.id));

@@ -61,3 +61,33 @@ test("Scout purchase retries update one existing card and preserve the other for
  assert.equal(reopened.state.albums.length,1);
  assert.deepEqual(reopened.state.physical,[{artist:"Artist",title:"Record",cd:true,vinyl:true}]);
 });
+
+test("cancellation of acknowledged purchase is automatic, format-specific and retriable",async()=>{
+ const {importMatchedCancellations}=await import("./transfer-queue.mjs");
+ const {scoutIdentity}=await import("./album-qol-v2.mjs");
+ const title="Symphony of Enchanted Lands II (The Dark Secret)";
+ const store={state:{albums:[{artist:"Rhapsody",name:title}],physical:[{artist:"Rhapsody",title,cd:true,vinyl:true}]},setPhysicalFormat(artist,title,key,value){this.state.physical.find(p=>p.artist===artist&&p.title===title)[key]=value}};
+ const row={id:crypto.randomUUID(),artist:"Rhapsody",album:"Symphony Of Enchanted Lands II - The Dark Secret",format:"CD",cancelled:true,confirmedPurchase:true};
+ const receipts=[];let synced=false;
+ const deps={store,albumKey:scoutIdentity,sync:async()=>synced,markPending(){},acknowledge:async rows=>receipts.push(...rows)};
+ assert.deepEqual(await importMatchedCancellations([row],deps),[row]);
+ assert.equal(store.state.physical[0].cd,false);
+ assert.equal(store.state.physical[0].vinyl,true);
+ assert.equal(receipts.length,0);
+ synced=true;
+ assert.deepEqual(await importMatchedCancellations([row],deps),[]);
+ assert.deepEqual(receipts,[row]);
+ assert.equal(store.state.albums.length,1);
+ assert.equal(store.state.physical[0].vinyl,true);
+});
+test("unconfirmed or ambiguous cancellations are retained without altering possession",async()=>{
+ const {importMatchedCancellations}=await import("./transfer-queue.mjs");
+ const {scoutIdentity}=await import("./album-qol-v2.mjs");
+ const store={state:{albums:[],physical:[{artist:"Artist",title:"Record",cd:true}]},setPhysicalFormat(){assert.fail("Unexpected write")}};
+ const deps={store,albumKey:scoutIdentity,sync:async()=>assert.fail("Unexpected sync"),markPending(){assert.fail("Unexpected pending")},acknowledge:async()=>assert.fail("Unexpected receipt")};
+ const row={id:crypto.randomUUID(),artist:"Artist",album:"Record",format:"CD",cancelled:true,confirmedPurchase:false};
+ assert.deepEqual(await importMatchedCancellations([row],deps),[row]);
+ store.state.physical.push({artist:"Artist",title:"Record!",cd:true});
+ const ambiguous={...row,confirmedPurchase:true};
+ assert.deepEqual(await importMatchedCancellations([ambiguous],deps),[ambiguous]);
+});
