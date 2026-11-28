@@ -1,10 +1,10 @@
 import {readAppearance,applyAppearance,mountAppearance} from "./suite-accessibility.mjs?v=1";
-import {importMatchedPurchases, importMatchedCancellations, pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntents, readScoutWishlist, localWishIntents} from "./transfer-queue.mjs?v=4";
+import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntents, readScoutWishlist, localWishIntents} from "./transfer-queue.mjs?v=5";
 import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
-import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=16";
-import { createCollectionSync } from "./collection-sync.mjs?v=11";
+import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=18";
+import { createCollectionSync } from "./collection-sync.mjs?v=13";
 import { configureMusicAppLink, openAssociatedEditionDialog, selectedMusicEdition, setTidalAlbumLinkResolver,
   webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=7";
 import { associationUpdates, openAssociationDialog } from "./album-association.mjs?v=15";
@@ -490,7 +490,7 @@ function albumCard(album, favorite, duration) {
     title: favorite ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti" });
   favoriteButton.dataset.control = "favorite";
   favoriteButton.addEventListener("click", () => {
-    if (mutate(() => store.favorite(album.id))) report("Preferito salvato su questo dispositivo.");
+    if (mutate(() => store.favorite(album.id))) {report("Preferito salvato. Sincronizzazione automatica in corso se online.");void refreshSuite();}
   });
   const metadata = node("div", "", { class: "album-metadata muted" });
   const genre = album.primary_genre || album.genres[0];
@@ -926,7 +926,7 @@ async function performSync() {
       return choices;
     },
     async confirm({ local, remote, albums, durationOutgoing = [], durationIncoming = [], coversOutgoing,
-      physicalOutgoing, physicalIncoming, migrating, linksOutgoing, linkChangesOutgoing = [], linkChangesIncoming = [] }) {
+      physicalOutgoing, physicalIncoming, migrating, linksOutgoing, favoritesOutgoing, favoritesIncoming, linkChangesOutgoing = [], linkChangesIncoming = [] }) {
       const linkChangeText = ({ id, provider, previous, next }) =>
         `Associazione ${id} / ${provider}: ${valueText(previous, "edition_link:", null)} → ${valueText(next, "edition_link:", null)}`;
       const changesTo = (previous) => {
@@ -959,11 +959,13 @@ async function performSync() {
         node("h3", "Da inviare"), node("pre", [...changesTo(remote),
           ...(coversOutgoing ? ["Aggiorna l'archivio delle copertine."] : []),
           ...(physicalOutgoing ? ["Aggiorna i supporti CD e Vinile."] : []),
+          ...(favoritesOutgoing ? ["Aggiorna i preferiti condivisi."] : []),
           ...(linksOutgoing && !linkChangesOutgoing.length ? ["Ripristina l'archivio delle associazioni."] : []),
           ...linkChangesOutgoing.map(linkChangeText),
           ...durationOutgoing.map((row) => `Durata: ${row.artist} - ${row.name} (${durationText(row.duration_ms)})`)].join("\n") || "Nessuna modifica."),
         node("h3", "Da ricevere"), node("pre", [...changesTo(local),
           ...(physicalIncoming ? ["Aggiorna i supporti CD e Vinile su questo dispositivo."] : []),
+          ...(favoritesIncoming ? ["Aggiorna i preferiti su questo dispositivo."] : []),
           ...linkChangesIncoming.map(linkChangeText),
           ...durationIncoming.map((row) => `Durata: ${row.artist} - ${row.name} (${durationText(row.duration_ms)})`)].join("\n") || "Nessuna modifica."),
         node("h3", "Conflitti"), node("pre", conflictLines.join("\n") || "Nessun conflitto.")];
@@ -1409,11 +1411,12 @@ function supportPanel(artist,title){
  }
  draw();panel.refreshSupport=draw;return panel;
 }
-async function safePhysicalSync(){
+async function safePhysicalSync(scoutRows=[],onScoutConfirmed=()=>{},favoriteOnly=false){
  if(!sync||busy||sync.uncertainWrite())return false;
- let completed=false;await run(async()=>{completed=await sync.sync({chooseConflicts:async()=>null,confirm:async p=>!p.migrating&&!p.coversOutgoing&&!p.linksOutgoing&&!(p.linkChangesIncoming||[]).length&&!(p.durationOutgoing||[]).length&&!(p.durationIncoming||[]).length&&JSON.stringify(p.local)===JSON.stringify(p.albums)&&JSON.stringify(p.remote)===JSON.stringify(p.albums),onProgress:()=>{}});});
+ let completed=false;await run(async()=>{completed=await sync.sync({scoutRows,onScoutConfirmed,chooseConflicts:async()=>null,confirm:async p=>(!favoriteOnly||(!p.physicalOutgoing&&!p.physicalIncoming))&&!p.migrating&&!p.coversOutgoing&&!p.linksOutgoing&&!(p.linkChangesIncoming||[]).length&&!(p.durationOutgoing||[]).length&&!(p.durationIncoming||[]).length&&JSON.stringify(p.local)===JSON.stringify(p.albums)&&JSON.stringify(p.remote)===JSON.stringify(p.albums),onProgress:()=>{}});});
  return !!completed;
 }
+let lastFavoriteCheck=0;
 async function refreshSuite(){
  if(suiteSyncBusy||busy||document.querySelector("dialog[open]")){suiteRefreshQueued=true;return;}
  if(!store||!navigator.onLine)return;
@@ -1427,6 +1430,10 @@ async function refreshSuite(){
  try{
   if(suitePhysicalDirty||localStorage.getItem("accord-suite:physical-pending")==="1"){
    if(!document.querySelector("dialog[open]")&&await safePhysicalSync()){suitePhysicalDirty=false;localStorage.removeItem("accord-suite:physical-pending")}
+  }
+  if(sync&&!document.hidden&&!document.querySelector("dialog[open]")&&localStorage.getItem("accord-album-token")&&(store.state.favoriteIntents?.length||store.state.favoriteMergeIntents?.length||Date.now()-lastFavoriteCheck>=60000)){
+   lastFavoriteCheck=Date.now();
+   if(await sync.favoriteSyncNeeded())await safePhysicalSync([],()=>{},true);
   }
  }catch{}
  finally{suiteSyncBusy=false;for(const p of document.querySelectorAll("[data-suite-support]"))p.refreshSupport?.();if(suiteRefreshQueued&&!busy&&!document.hidden&&!document.querySelector("dialog[open]"))setTimeout(()=>void refreshSuite(),500)}
@@ -1508,16 +1515,18 @@ async function refreshInbox() {
   inboxBusy = true;
   try {
     let rows = await pendingTransfers();
-    if(!busy && navigator.onLine && !document.querySelector("dialog[open]")){
-      try {
-        rows=await importMatchedPurchases(rows,{store,albumKey:scoutIdentity,physicalKey,sync:safePhysicalSync,
-          markPending:()=>{suitePhysicalDirty=true;localStorage.setItem("accord-suite:physical-pending","1")},
-          acknowledge:acknowledgeTransfers});
-        rows=await importMatchedCancellations(rows,{store,albumKey:scoutIdentity,sync:safePhysicalSync,
-          markPending:()=>{suitePhysicalDirty=true;localStorage.setItem("accord-suite:physical-pending","1")},
-          acknowledge:acknowledgeTransfers});
-      } catch(e){report("Operazione Scout in attesa di sincronizzazione: "+e.message,true)}
-
+    let autoFailed=false;
+    const automatic=rows.filter(row=>row.automatic||row.cancelled===true);
+    if(automatic.length){
+      try{
+        let confirmed=[];
+        if(!await safePhysicalSync(automatic,result=>confirmed=result))autoFailed=true;
+        else if(confirmed.length){
+          await acknowledgeTransfers(confirmed);
+          const ids=new Set(confirmed.map(row=>row.id));
+          rows=rows.filter(row=>!ids.has(row.id));
+        }
+      }catch(e){autoFailed=true;report("Operazione Scout in attesa di sincronizzazione: "+e.message,true)}
     }
     pendingNotice.hidden = rows.length === 0;
     pendingNotice.textContent = rows.length + (rows.length === 1 ? " acquisto da sincronizzare da Scout" : " acquisti da sincronizzare da Scout");
@@ -1525,23 +1534,21 @@ async function refreshInbox() {
     if (!rows.length) inbox.append(node("p","Nessun acquisto in attesa."));
     for(const row of rows){
       if(row.cancelled===true){
-        const key=row.format==="CD"?"cd":"vinyl";
-        const same=p=>scoutIdentity(p.artist,p.title)===scoutIdentity(row.artist,row.album);
-        const matches=store.state.physical.filter(p=>same(p)&&p[key]);
-        if(matches.length>1){inbox.append(node("p","Annullamento Scout: corrispondenze multiple, verifica le schede prima di riprovare."));continue;}
-        if(row.confirmedPurchase===true){inbox.append(node("p","Annullamento Scout in attesa di sincronizzazione: "+row.artist+" — "+row.album));continue;}
-        if(!matches.length){
-          if(!await safePhysicalSync())continue;
-          if(!store.state.physical.some(p=>same(p)&&p[key])){
-            await acknowledgeTransfers([row]);continue;
-          }
-        }
-        const button=node("button","Annullamento Scout: "+row.artist+" — "+row.album+" · "+(key==="cd"?"CD":"Vinile"),{type:"button"});
+        const key=row.format==="CD"?"CD":"Vinile";
+        const label=row.artist+" — "+row.album+" · "+key;
+        if(autoFailed){inbox.append(node("p","Annullamento in attesa di sincronizzazione: "+label));continue;}
+        const button=node("button","Verifica annullamento: "+label,{type:"button"});
         button.onclick=async()=>{
           if(busy||inboxBusy)return;
-          const remove=confirm("Scout ha annullato questo acquisto. Rimuovere il possesso del solo "+(key==="cd"?"CD":"vinile")+"? Annulla mantiene il possesso e chiude la richiesta.");
           inboxBusy=true;
-          try{if(remove){const current=store.state.physical.find(p=>same(p)&&p[key]);if(current?.[key])store.setPhysicalFormat(current.artist,current.title,key,false);suitePhysicalDirty=true;localStorage.setItem("accord-suite:physical-pending","1");if(!await safePhysicalSync()){report("Annullamento in attesa di sincronizzazione.",true);return;}}await acknowledgeTransfers([row]);report(remove?"Possesso aggiornato.":"Possesso mantenuto.");}catch(e){report(e.message,true)}finally{inboxBusy=false;void refreshInbox()}
+          try{
+            const answer=await choice("Verifica il possesso",[node("p",label),node("p","Non è possibile stabilire se possedevi già questo supporto prima dell’acquisto Scout. Nessuna rimozione automatica.")],[["cancel","Più tardi"],["keep","Mantieni possesso"],["remove","Rimuovi solo "+key]]);
+            if(answer!=="keep"&&answer!=="remove")return;
+            let confirmed=[];
+            if(await safePhysicalSync([{...row,decision:answer}],result=>confirmed=result)&&confirmed.length){
+              await acknowledgeTransfers(confirmed);report(answer==="remove"?"Possesso aggiornato.":"Possesso mantenuto.");
+            }else report("Annullamento non completato: verifica le corrispondenze e sincronizza.",true);
+          }catch(e){report(e.message,true)}finally{inboxBusy=false;void refreshInbox()}
         };inbox.append(button);continue;
       }
       const button=node("button",row.artist+" — "+row.album+" · "+(row.format==="CD"?"CD":"Vinile")+" · Scegli scheda",{type:"button"});
@@ -1569,7 +1576,8 @@ async function refreshInbox() {
 }
 void refreshInbox();void refreshSuite();
 const resumeSuite=()=>{if(!document.hidden&&navigator.onLine){void refreshInbox();void refreshSuite()}};
-document.addEventListener("visibilitychange",resumeSuite);window.addEventListener("pageshow",resumeSuite);window.addEventListener("focus",resumeSuite);window.addEventListener("online",resumeSuite);
+const resumeFavorites=()=>{lastFavoriteCheck=0;resumeSuite()};
+document.addEventListener("visibilitychange",resumeFavorites);window.addEventListener("pageshow",resumeFavorites);window.addEventListener("focus",resumeFavorites);window.addEventListener("online",resumeFavorites);
 document.addEventListener("close",()=>{setTimeout(resumeSuite,0)},true);
 setInterval(resumeSuite,20000);
 function receiveScout(){if(busy||!store)return;const intent=importIntent(location.hash);if(!intent)return;window.history.replaceState(null,"",location.pathname+location.search);void run(async()=>{if(await chooseSupportAlbum(intent))await performSync()})}

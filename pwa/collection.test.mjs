@@ -1478,14 +1478,14 @@ test("the collection exposes exactly the canonical listening states", () => {
 test("the active shell contains only collection workflows and precaches its complete module graph", () => {
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   const html = read("index.html"), app = read("collection-app.mjs"), sw = read("sw.js");
-  assert.match(html, /collection-app\.mjs\?v=64/);
+  assert.match(html, /collection-app\.mjs\?v=66/);
   assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=22">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/physical-collection\.css\?v=3">/);
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
   assert.match(html, /id="duplicates"/); assert.match(html, /Content-Security-Policy/);
   assert.doesNotMatch(html.match(/<header[\s\S]*?<\/header>/)[0], /id="duplicates"/);
   assert.match(html, /class="brand"[\s\S]*<img src="[^"]*accord-180\.png\?brand=album-1445" width="48" height="48" alt="" aria-hidden="true">/);
-  assert.match(html, /class="app-version" id="version">App attiva v6\.4\.18/);
+  assert.match(html, /class="app-version" id="version">App attiva v6\.4\.19/);
   assert.match(html, /id="openPhysicalTools"[^>]*>Aggiungi album non presente nei servizi/);
   assert.match(read("physical-collection-ui.mjs"), /id = 'physicalToolsPanel'/);
   assert.doesNotMatch(read("physical-collection-ui.mjs"), /createElement\('dialog'\)/);
@@ -1498,7 +1498,7 @@ test("the active shell contains only collection workflows and precaches its comp
   assert.match(read("collection.css"), /--accent: #dfaa80/);
   for (const [, id] of app.matchAll(/\$\("([^"]+)"\)/g)) assert.ok(html.includes(`id="${id}"`), `Missing active control ${id}`);
   const modules = ["collection-app.mjs", "collection-store.mjs", "collection-sync.mjs", "edition-links-sync.mjs", "duration-sync.mjs", "collection-services.mjs", "core.mjs", "tidal.mjs", "qobuz.mjs", "music-app-links.mjs", "album-association.mjs", "music-library-choices.mjs", "service-requests.mjs",
-    "collection-qol.mjs", "unified-library.mjs", "physical-collection-ui.mjs", "physical-collection.mjs"];
+    "collection-qol.mjs", "unified-library.mjs", "physical-collection-ui.mjs", "physical-collection.mjs", "favorites-sync.mjs", "transfer-queue.mjs"];
   for (const file of modules) for (const [, dependency] of read(file).matchAll(/(?:from\s+|import\()["']\.\/([^"']+)["']/g)) {
     assert.ok(sw.includes(`"./${dependency}"`), `Offline dependency missing: ${dependency}`);
   }
@@ -1539,9 +1539,9 @@ test("TIDAL redirect control is visible and changed modules use fresh precache U
   assert.match(html, /id="copyRedirectUri"/);
   assert.ok(app.includes('$("redirectField").hidden = provider === "qobuz"'));
   assert.ok(app.includes('new URL("./", location.href).href'));
-  assert.ok(html.includes("collection-app.mjs?v=64"));
+  assert.ok(html.includes("collection-app.mjs?v=66"));
   assert.ok(app.includes("collection-services.mjs?v=22"));
-  for (const resource of ["collection-app.mjs?v=64","collection-services.mjs?v=22"]) assert.ok(sw.includes(resource));
+  for (const resource of ["collection-app.mjs?v=66","collection-services.mjs?v=22"]) assert.ok(sw.includes(resource));
 });
 test("confirming Dragonlord folds both physical formats into its existing streaming card", () => {
   const saved = album("tidal:42", {artist:"Domine", name:"Dragonlord (Tales of the Noble Steel)"});

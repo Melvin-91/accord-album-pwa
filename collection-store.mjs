@@ -1,3 +1,5 @@
+import { trackFavoriteEdits } from "./favorites-sync.mjs?v=1";
+import { physicalTouchKeys, scoutSupportKey } from "./transfer-queue.mjs?v=5";
 import { validateAlbum, validateDocument, findCollectionAlbum, collectionAlbumIdentity } from "./core.mjs?v=54";
 import { catalogTarget } from "./music-completion.mjs?v=7";
 import { addPhysicalRecords, createPhysicalStore, PHYSICAL_KEY, physicalKey,
@@ -130,9 +132,12 @@ export function createCollectionStore(storage) {
       throw new Error("Le durate o la coda sono cambiate durante la sincronizzazione. Riprova.");
     }
   }
-  function commit(next) {
+  function commit(next, explicitPhysicalTouches = []) {
     assertCurrent();
-    if (next.albums !== state.albums || next.physical !== state.physical) assertLibraryEditable();
+    const touched = [...new Set([...(state.scoutPhysicalTouched || []), ...physicalTouchKeys(state.physical, next.physical), ...explicitPhysicalTouches])];
+    if(touched.length) next={...next,scoutPhysicalTouched:touched};
+    if(next.preferences!==state.preferences){const favoriteIntents=trackFavoriteEdits(state,next);if(favoriteIntents.length)next={...next,favoriteIntents};}
+    if (next.albums !== state.albums || next.physical !== state.physical || explicitPhysicalTouches.length) assertLibraryEditable();
     const value = JSON.stringify(next);
     storage.setItem(COLLECTION_KEY, value);
     serialized = value;
@@ -180,7 +185,7 @@ export function createCollectionStore(storage) {
     get state() { return state; }, links, linksSnapshot, assertLinksSnapshot, assertCurrent, commit, durations, durationSnapshot, assertDurationSnapshot,
     addPhysical(rows) {
       assertPhysicalEditable();
-      commit({ ...state, physical: addPhysicalRecords(state.physical, rows) });
+      commit({ ...state, physical: addPhysicalRecords(state.physical, rows) }, rows.flatMap(row=>[...(row.cd?[scoutSupportKey(row.artist,row.title,"CD")]:[]),...(row.vinyl?[scoutSupportKey(row.artist,row.title,"Vinyl")]:[])]));
     },
     associateSupport(albumId, support, previous = null) {
       assertCurrent();
@@ -198,11 +203,11 @@ export function createCollectionStore(storage) {
         formats = original;
       }
       commit({ ...state, physical: addPhysicalRecords(records, [{ artist: album.artist, title: album.name,
-        cd: formats.cd, vinyl: formats.vinyl }]) });
+        cd: formats.cd, vinyl: formats.vinyl }]) }, [...(formats.cd?[scoutSupportKey(album.artist,album.name,"CD")]:[]),...(formats.vinyl?[scoutSupportKey(album.artist,album.name,"Vinyl")]:[])]);
     },
     setPhysicalFormat(artist, title, format, checked) {
       assertPhysicalEditable();
-      commit({ ...state, physical: setPhysicalRecordFormat(state.physical, artist, title, format, checked) });
+      commit({ ...state, physical: setPhysicalRecordFormat(state.physical, artist, title, format, checked) }, [scoutSupportKey(artist,title,format)]);
     },
     pendingChanges() {
       const changed = new Set(), base = new Map(state.base.map((album) => [album.id, album]));
@@ -231,6 +236,7 @@ export function createCollectionStore(storage) {
         const previous = physicalBase.get(key);
         if (row.cd !== (previous?.cd ?? false) || row.vinyl !== (previous?.vinyl ?? false)) changed.add(`physical:${key}`);
       }
+      for(const intent of state.favoriteIntents||[])changed.add(`favorite:${intent.id}`);
       return changed.size;
     },
     commitSync(next, snapshot, entries, linkSnapshot = null, syncedLinks = null) {
@@ -290,6 +296,7 @@ export function createCollectionStore(storage) {
       if (proposal.favorite) favorites.add(proposal.album.id);
       commit({ ...next, albums: next.albums.map((album) => album.id === proposal.album.id ? proposal.album : album),
         preferences: { ...state.preferences, favoriteIds: [...favorites] },
+        favoriteMergeIntents: [...(state.favoriteMergeIntents||[]),{from:proposal.removeIds,to:proposal.album.id}],
         duplicateMergeHistory: [...(state.duplicateMergeHistory || []), { originals: current, merged: proposal.album,
           at: new Date().toISOString() }] });
       return proposal;
@@ -319,7 +326,7 @@ export function createCollectionStore(storage) {
           ...next.deletedAlbums.filter((album) => album.id === record.id).map((album) => album.id)])] };
       if (distinct && found) next.distinctAlbumPairs = [...(next.distinctAlbumPairs || []),
         [record, found.album].map((album) => JSON.stringify([album.id, album.artist, album.name, album.year])).sort()];
-      commit(next);
+      commit(next, physical?[...(physical.cd?[scoutSupportKey(record.artist,record.name,"CD")]:[]),...(physical.vinyl?[scoutSupportKey(record.artist,record.name,"Vinyl")]:[])]:[]);
       return null;
     },
     update(id, changes) {
@@ -343,7 +350,8 @@ export function createCollectionStore(storage) {
       const selected=new Set(ids);
       if(!selected.size||!["cd","vinyl"].includes(format)||[...selected].some(id=>!state.albums.some(a=>a.id===id)))throw Error("Selezione o formato non validi.");
       assertPhysicalEditable();
-      commit({...state,physical:addPhysicalRecords(state.physical,state.albums.filter(a=>selected.has(a.id)).map(a=>({artist:a.artist,title:a.name,cd:format==="cd",vinyl:format==="vinyl"})))});
+      const rows=state.albums.filter(a=>selected.has(a.id)).map(a=>({artist:a.artist,title:a.name,cd:format==="cd",vinyl:format==="vinyl"}));
+      commit({...state,physical:addPhysicalRecords(state.physical,rows)},rows.map(a=>scoutSupportKey(a.artist,a.title,format)));
     },
     favorite(id) {
       if (!state.albums.some((album) => album.id === id)) throw new Error("Album non piu' presente.");
