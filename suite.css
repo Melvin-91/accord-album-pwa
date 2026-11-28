@@ -279,3 +279,10 @@
   font-size:max(16px,1rem); min-width:0; max-width:100%;
  }
 }
+
+/* Prevent WebKit focus auto-zoom without disabling intentional pinch zoom. */
+@media (max-width: 700px), (pointer: coarse) {
+ :root[data-accord-suite] :is(input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=image],[type=hidden],[type=file],[type=range],[type=color]),select,textarea,[contenteditable]:not([contenteditable="false"])) {
+  font-size:max(16px,1rem)!important;
+ }
+}
