@@ -1,3 +1,4 @@
+import { setPhysicalRecordFormat } from "./physical-collection.mjs?v=2";
 const owner = "Melvin-91";
 const own = "accord-music-data";
 const peer = "music-wishlist-monitor";
@@ -100,47 +101,101 @@ export async function readScoutWishlist(){
  return {rows,pending:local.box.sent.filter(x=>!remote.box.received.includes(x.id)&&typeof x.wanted==="boolean"),checkedAt:Date.now()};
 }
 
-export async function importMatchedPurchases(rows, {store, albumKey, physicalKey, sync, markPending, acknowledge}) {
-  const matches = [];
-  for (const row of rows) {
-    if (!row.automatic || row.cancelled) continue;
-    const albums = store.state.albums.filter(album => albumKey(album.artist, album.name) === albumKey(row.artist, row.album));
-    if (albums.length !== 1) continue;
-    const [album] = albums;
-    const key = row.format === "CD" ? "cd" : "vinyl";
-    const present = () => store.state.physical.some(entry => physicalKey(entry.artist, entry.title) === physicalKey(album.artist, album.name) && entry[key]);
-    if (!present()) store.setPhysicalFormat(album.artist, album.name, key, true);
-    matches.push({row, present});
-  }
-  if (!matches.length) return rows;
-  markPending();
-  if (!await sync()) return rows;
-  const confirmed = matches.filter(match => match.present()).map(match => match.row);
-  await acknowledge(confirmed);
-  const ids = new Set(confirmed.map(row => row.id));
-  return rows.filter(row => !ids.has(row.id));
-}
 
-/** Undo a Scout purchase already acknowledged by Album; retain ambiguous events for review. */
-export async function importMatchedCancellations(rows, {store, albumKey, sync, markPending, acknowledge}) {
-  const matches = [];
-  for (const row of rows) {
-    if (row.cancelled !== true || row.confirmedPurchase !== true) continue;
-    const same = entry => albumKey(entry.artist, entry.title) === albumKey(row.artist, row.album);
-    const albums = store.state.albums.filter(album => albumKey(album.artist, album.name) === albumKey(row.artist, row.album));
-    const physical = store.state.physical.filter(same);
-    if (albums.length > 1 || physical.length > 1) continue;
-    const key = row.format === "CD" ? "cd" : "vinyl";
-    const [entry] = physical;
-    if (entry?.[key]) store.setPhysicalFormat(entry.artist, entry.title, key, false);
-    matches.push({row, absent: () => !store.state.physical.some(entry => same(entry) && entry[key])});
+/* The private library transaction records both ownership and applied Scout events.
+   A mailbox receipt alone never proves that Scout created ownership. */
+export const SCOUT_ORIGIN_KEY = "scout_purchase_origin";
+const normalized = value => String(value || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+const normalizedAlbum = (artist,title) => JSON.stringify([normalized(artist),normalized(title)]);
+export const scoutSupportKey = (artist,title,format) => JSON.stringify([normalized(artist),normalized(title),format.toLowerCase()==="cd"?"CD":"Vinyl"]);
+const isId = id => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id);
+const formats = [["cd","CD"],["vinyl","Vinyl"]];
+export function physicalTouchKeys(before,after) {
+  const owned = rows => {
+    const counts=new Map();
+    for(const row of rows)for(const [field,format] of formats)if(row[field]){
+      const key=scoutSupportKey(row.artist,row.title,format);
+      counts.set(key,(counts.get(key)||0)+1);
+    }
+    return counts;
+  };
+  const a=owned(before), b=owned(after);
+  return [...new Set([...a.keys(),...b.keys()])].filter(key=>a.get(key)!==b.get(key));
+}
+function validateOrigins(value) {
+  if (!value || value.version!==1 || !Array.isArray(value.records) || value.records.length>20000 ||
+      typeof value.guard!=="string" || !/^[a-f0-9]{64}$/.test(value.guard)) throw Error("Provenienza acquisti Scout non leggibile.");
+  const ids=new Set();
+  for (const record of value.records) {
+    if (!record || !isId(record.id) || ids.has(record.id) || typeof record.key!=="string" || record.key.length>1600 ||
+        !["added","preexisting","unknown","resolved"].includes(record.origin)) throw Error("Registro acquisti Scout non valido.");
+    ids.add(record.id);
   }
-  if (!matches.length) return rows;
-  markPending();
-  if (!await sync()) return rows;
-  const confirmed = matches.filter(match => match.absent()).map(match => match.row);
-  if (!confirmed.length) return rows;
-  await acknowledge(confirmed);
-  const ids = new Set(confirmed.map(row => row.id));
-  return rows.filter(row => !ids.has(row.id));
+  return value.records;
+}
+async function originGuard(document, records) {
+  const value={...document,extensions:{...document.extensions,[SCOUT_ORIGIN_KEY]:{version:1,records}}};
+  const bytes=new TextEncoder().encode(JSON.stringify(value));
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))].map(b=>b.toString(16).padStart(2,"0")).join("");
+}
+export async function readScoutOrigins(document) {
+  const value=document.extensions?.[SCOUT_ORIGIN_KEY];
+  if (value===undefined) return {records:[],trusted:true};
+  const records=validateOrigins(value);
+  return {records,trusted:value.guard===await originGuard(document,records)};
+}
+export async function sealScoutOrigins(document, records) {
+  const guard=await originGuard(document,records);
+  document.extensions={...document.extensions,[SCOUT_ORIGIN_KEY]:{version:1,records,guard}};
+  return document;
+}
+export function reconcileScoutTransfers({physical,albums,origins=[],trusted=true,touched=[],rows=[]}) {
+  let next=physical;
+  const touchedSet=new Set(touched);
+  const records=origins.map(record=>record.origin==="added"&&(!trusted||touchedSet.has(record.key))?{...record,origin:"unknown"}:record);
+  const byId=new Map(records.map(record=>[record.id,record]));
+  const confirmed=[];
+  const remember=(row,key,origin)=>{
+    if(records.length>=20000)throw Error("Registro provenienza acquisti Scout pieno.");
+    const record={id:row.id,key,origin};records.push(record);byId.set(row.id,record);confirmed.push(row);
+  };
+  const invalidateAdded=key=>{
+    for(let i=0;i<records.length;i++)if(records[i].key===key&&records[i].origin==="added"){
+      records[i]={...records[i],origin:"unknown"};byId.set(records[i].id,records[i]);
+    }
+  };
+  for(const row of rows){
+    if(!valid(row)||(!row.automatic&&row.cancelled!==true))continue;
+    const key=scoutSupportKey(row.artist,row.album,row.format);
+    const prior=byId.get(row.id);
+    if(prior){if(prior.key===key&&(row.cancelled===true)===(prior.origin==="resolved"))confirmed.push(row);continue;}
+    const match=entry=>normalizedAlbum(entry.artist,entry.title)===normalizedAlbum(row.artist,row.album);
+    const cards=albums.filter(album=>normalizedAlbum(album.artist,album.name)===normalizedAlbum(row.artist,row.album));
+    const entries=next.filter(match);
+    const field=row.format==="CD"?"cd":"vinyl";
+    const owned=entries.some(entry=>entry[field]);
+    if(row.cancelled===true){
+      if(row.decision==="keep"){invalidateAdded(key);remember(row,key,"resolved");continue;}
+      if(entries.length>1||cards.length>1)continue;
+      if(!owned){invalidateAdded(key);remember(row,key,"resolved");continue;}
+      const ids=Array.isArray(row.purchase_ids)?[...new Set(row.purchase_ids)]:[];
+      const claims=ids.map(id=>byId.get(id));
+      const known=ids.length>0&&claims.every(claim=>claim&&claim.key===key&&claim.origin!=="resolved");
+      if(claims.some(claim=>claim?.key===key&&claim.origin==="preexisting")&&row.decision!=="remove"){invalidateAdded(key);remember(row,key,"resolved");continue;}
+      if(row.decision!=="remove"&&!(known&&claims.length===1&&claims[0].origin==="added"))continue;
+      const [entry]=entries;
+      next=setPhysicalRecordFormat(next,entry.artist,entry.title,field,false);
+      invalidateAdded(key);
+      remember(row,key,"resolved");
+    }else{
+      if(cards.length!==1||entries.length>1)continue;
+      const [card]=cards;
+      const target=entries[0]||{artist:card.artist,title:card.name};
+      if(!owned)next=setPhysicalRecordFormat(next,target.artist,target.title,field,true);
+      // A new ID for an already present copy is deliberately protected.
+      invalidateAdded(key);
+      remember(row,key,owned?"preexisting":"added");
+    }
+  }
+  return {physical:next,records,confirmed};
 }

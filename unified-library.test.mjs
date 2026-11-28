@@ -425,3 +425,118 @@ test("il catalogo rifiuta una migrazione malformata e album presenti anche tra l
   assert.throws(() => readUnifiedLibrary({ ...document, migration: { ...noLegacy, albums_sha: "invalid" } }), /migrazione/);
   assert.throws(() => readUnifiedLibrary({ ...document, music: { ...document.music, deleted_albums: [debut] } }), /rimozioni/);
 });
+
+test("Scout provenance survives shared-library sync across devices and preserves preexisting copies",async()=>{
+ const {SCOUT_ORIGIN_KEY,readScoutOrigins}=await import("./transfer-queue.mjs");
+ const doc=createUnifiedLibrary({albums:[debut],deletedAlbums:[],physical:[cd],durations:[],migration:noLegacy,extensions:{extra:{unchanged:true}}});
+ const remote=github({"library.json":doc}),first=synchronize(disk(),remote);
+ await first.sync.sync(agree);
+ const p={id:crypto.randomUUID(),artist:debut.artist,album:debut.name,format:"CD",automatic:true};
+ const lp={...p,id:crypto.randomUUID(),format:"Vinyl"};
+ const cancelled=row=>({...row,id:crypto.randomUUID(),automatic:false,cancelled:true,purchase_ids:[row.id]});
+ let receipts=[];
+ await first.sync.sync({...agree,scoutRows:[p,lp],onScoutConfirmed:rows=>receipts=rows});
+ assert.deepEqual(receipts,[p,lp]);assert.deepEqual(first.store.state.physical,[both]);
+ const origins=await readScoutOrigins(remote.document());assert.equal(origins.trusted,true);
+ assert.deepEqual(origins.records.map(r=>r.origin),["preexisting","added"]);
+ const second=synchronize(disk(),remote),undoCD=cancelled(p),undoLP=cancelled(lp);
+ await second.sync.sync({...agree,scoutRows:[undoCD,undoLP],onScoutConfirmed:rows=>receipts=rows});
+ assert.deepEqual(receipts,[undoCD,undoLP]);assert.deepEqual(second.store.state.physical,[cd]);
+ assert.deepEqual(remote.document().physical.albums,[cd]);
+ assert.deepEqual(remote.document().extensions.extra,{unchanged:true});
+ const writes=remote.writes.length;
+ await second.sync.sync({...agree,scoutRows:[undoCD,undoLP],onScoutConfirmed:rows=>receipts=rows});
+ assert.equal(remote.writes.length,writes);assert.deepEqual(receipts,[undoCD,undoLP]);
+ assert.equal(remote.document().extensions[SCOUT_ORIGIN_KEY].records.length,4);
+});
+test("Scout purchase refusal or failed GitHub write yields no receipt and no local ownership change",async()=>{
+ const remote=github({"library.json":createUnifiedLibrary({albums:[debut],deletedAlbums:[],physical:[],durations:[],migration:noLegacy})});
+ const storage=disk(),first=synchronize(storage,remote);await first.sync.sync(agree);
+ const p={id:crypto.randomUUID(),artist:debut.artist,album:debut.name,format:"CD",automatic:true};
+ const options={...agree,scoutRows:[p],onScoutConfirmed:()=>assert.fail("Uncommitted receipt")};
+ assert.equal(await first.sync.sync({...options,confirm:async()=>false}),false);
+ assert.deepEqual(first.store.state.physical,[]);assert.equal(remote.writes.length,0);
+ const fail=async(url,opts)=>opts.method==="PUT"?Response.json({}, {status:409}):remote.request(url,opts);
+ const sync=createCollectionSync({storage,store:first.store,covers,fetch:fail,unified:true});
+ await assert.rejects(sync.sync(options),/409|contemporane|Riprova|cambiato/i);
+ assert.deepEqual(first.store.state.physical,[]);assert.equal(remote.writes.length,0);
+});
+test("offline independent ownership change persists over restart and protects subsequent cancellation",async()=>{
+ const remote=github({"library.json":createUnifiedLibrary({albums:[debut],deletedAlbums:[],physical:[],durations:[],migration:noLegacy})});
+ const storage=disk(),first=synchronize(storage,remote);await first.sync.sync(agree);
+ const p={id:crypto.randomUUID(),artist:debut.artist,album:debut.name,format:"CD",automatic:true};
+ await first.sync.sync({...agree,scoutRows:[p]});
+ first.store.setPhysicalFormat(debut.artist,debut.name,"cd",false);
+ first.store.setPhysicalFormat(debut.artist,debut.name,"cd",true);
+ const reopened=synchronize(storage,remote);
+ const c={...p,id:crypto.randomUUID(),automatic:false,cancelled:true,purchase_ids:[p.id]};
+ let receipts;await reopened.sync.sync({...agree,scoutRows:[c],onScoutConfirmed:rows=>receipts=rows});
+ assert.deepEqual(receipts,[]);assert.deepEqual(reopened.store.state.physical,[cd]);
+ const {readScoutOrigins}=await import("./transfer-queue.mjs");
+ assert.equal((await readScoutOrigins(remote.document())).records[0].origin,"unknown");
+});
+
+test("favorites migrate and synchronize across devices; removal survives reinstall and old local snapshots",async()=>{
+ const {FAVORITES_KEY,readFavoriteDocument}=await import("./favorites-sync.mjs");
+ const remote=github({"library.json":createUnifiedLibrary({albums:[debut,post],deletedAlbums:[],physical:[],durations:[],migration:noLegacy,extensions:{extra:{kept:true}}})});
+ const firstDisk=disk({music:{albums:[debut,post],base:[debut,post],preferences:{favoriteIds:[debut.id],density:"compact"}}});
+ const first=synchronize(firstDisk,remote);await first.sync.sync(agree);
+ assert.equal(await first.sync.favoriteSyncNeeded(),false);
+ assert.deepEqual(first.store.state.preferences.favoriteIds,[debut.id]);
+ const secondDisk=disk(),second=synchronize(secondDisk,remote);
+ assert.equal(await second.sync.favoriteSyncNeeded(),true);await second.sync.sync(agree);
+ assert.deepEqual(second.store.state.preferences.favoriteIds,[debut.id]);assert.equal(second.store.state.preferences.density,undefined);
+ second.store.favorite(debut.id);second.store.favorite(post.id);
+ assert.equal(await second.sync.favoriteSyncNeeded(),true);
+ const reopened=synchronize(secondDisk,remote);await reopened.sync.sync(agree);
+ assert.equal(await first.sync.favoriteSyncNeeded(),true);await first.sync.sync(agree);
+ assert.deepEqual(first.store.state.preferences.favoriteIds,[post.id]);assert.equal(first.store.state.preferences.density,"compact");
+ const reinstalled=synchronize(disk({music:{albums:[debut,post],base:[debut,post],preferences:{favoriteIds:[debut.id]}}}),remote);
+ await reinstalled.sync.sync(agree);assert.deepEqual(reinstalled.store.state.preferences.favoriteIds,[post.id]);
+ assert.equal(readFavoriteDocument(remote.document().extensions[FAVORITES_KEY]).find(r=>r.id===debut.id).wanted,false);
+ assert.deepEqual(remote.document().extensions.extra,{kept:true});
+ const writes=remote.writes.length;await reinstalled.sync.sync({...agree,confirm:()=>assert.fail("No changes")});assert.equal(remote.writes.length,writes);
+});
+test("concurrent favorite edits preserve different IDs and favor removal over stale re-add",async()=>{
+ const remote=github({"library.json":createUnifiedLibrary({albums:[debut,post],deletedAlbums:[],physical:[],durations:[],migration:noLegacy})});
+ const a=synchronize(disk(),remote),b=synchronize(disk(),remote);
+ await a.sync.sync(agree);a.store.favorite(debut.id);await a.sync.sync(agree);await b.sync.sync(agree);
+ a.store.favorite(debut.id);
+ b.store.favorite(debut.id);b.store.favorite(debut.id);b.store.favorite(post.id);
+ await a.sync.sync(agree);await b.sync.sync(agree);
+ assert.deepEqual(b.store.state.preferences.favoriteIds,[post.id]);
+ b.store.favorite(debut.id);await b.sync.sync(agree);await a.sync.sync(agree);
+ assert.deepEqual(a.store.state.preferences.favoriteIds,[debut.id,post.id]);
+});
+test("favorite write failure retains intents and does not change shared data; retry succeeds",async()=>{
+ const remote=github({"library.json":createUnifiedLibrary({albums:[debut],deletedAlbums:[],physical:[],durations:[],migration:noLegacy})});
+ const storage=disk(),a=synchronize(storage,remote);await a.sync.sync(agree);a.store.favorite(debut.id);
+ const fail=async(url,opts)=>opts.method==="PUT"?Response.json({}, {status:409}):remote.request(url,opts);
+ const sync=createCollectionSync({storage,store:a.store,covers,fetch:fail,unified:true});
+ await assert.rejects(sync.sync(agree),/409|contemporane|Riprova|cambiato/i);
+ assert.equal(a.store.state.favoriteIntents.length,1);assert.equal(remote.writes.length,0);
+ const retry=synchronize(storage,remote);await retry.sync.sync(agree);
+ assert.deepEqual(retry.store.state.preferences.favoriteIds,[debut.id]);assert.deepEqual(retry.store.state.favoriteIntents,[]);
+});
+test("legacy peers preserving extensions are compatible; missing archive is rejected without overwrite",async()=>{
+ const {FAVORITES_KEY}=await import("./favorites-sync.mjs");
+ const remote=github({"library.json":createUnifiedLibrary({albums:[debut],deletedAlbums:[],physical:[],durations:[],migration:noLegacy})});
+ const a=synchronize(disk(),remote);await a.sync.sync(agree);a.store.favorite(debut.id);await a.sync.sync(agree);
+ const doc=remote.document();doc.music.updated_at="2026-11-28T12:00:00.000Z";remote.set("library.json",doc);await a.sync.sync(agree);
+ assert.deepEqual(a.store.state.preferences.favoriteIds,[debut.id]);
+ delete doc.extensions[FAVORITES_KEY];remote.set("library.json",doc);const writes=remote.writes.length;
+ await assert.rejects(a.sync.sync(agree),/Registro preferiti condivisi incompleto/);
+ assert.equal(remote.writes.length,writes);assert.deepEqual(a.store.state.preferences.favoriteIds,[debut.id]);
+});
+test("favorite updates preserve Scout ownership provenance and shared cancellation still works",async()=>{
+ const {readScoutOrigins}=await import("./transfer-queue.mjs");
+ const remote=github({"library.json":createUnifiedLibrary({albums:[debut],deletedAlbums:[],physical:[],durations:[],migration:noLegacy})});
+ const a=synchronize(disk(),remote);await a.sync.sync(agree);
+ const p={id:crypto.randomUUID(),artist:debut.artist,album:debut.name,format:"CD",automatic:true};
+ await a.sync.sync({...agree,scoutRows:[p]});a.store.favorite(debut.id);await a.sync.sync(agree);
+ assert.equal((await readScoutOrigins(remote.document())).trusted,true);
+ const c={...p,id:crypto.randomUUID(),automatic:false,cancelled:true,purchase_ids:[p.id]};
+ let receipts;await a.sync.sync({...agree,scoutRows:[c],onScoutConfirmed:rows=>receipts=rows});
+ assert.deepEqual(receipts,[c]);assert.equal(a.store.state.physical[0].cd,false);
+ assert.deepEqual(a.store.state.preferences.favoriteIds,[debut.id]);
+});

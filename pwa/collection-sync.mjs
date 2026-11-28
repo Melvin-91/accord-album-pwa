@@ -1,3 +1,5 @@
+import { FAVORITES_KEY, favoriteDocument, readFavoriteDocument, reconcileFavorites, favoritePending } from "./favorites-sync.mjs?v=1";
+import { SCOUT_ORIGIN_KEY, physicalTouchKeys, readScoutOrigins, sealScoutOrigins, reconcileScoutTransfers } from "./transfer-queue.mjs?v=5";
 import { createSyncDocument, threeWayMerge, decodeCoverArchive, encodeCoverArchive,
   findCollectionAlbum, archiveAlbumNoteVersions } from "./core.mjs?v=54";
 import { validateDurationDocument, validateDurationEntries, durationDocument, mergeDurations } from "./duration-sync.mjs?v=1";
@@ -196,7 +198,9 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
         librarySha: null, physical: [], migration: null, extensions: {} };
       const libraryMetadata = unified ? await readFile(LIBRARY_FILE, branch, { missing: true }) : null;
       if (libraryMetadata) {
-        const library = readUnifiedLibrary(await readJson(LIBRARY_FILE, branch, libraryMetadata));
+        const rawLibrary = await readJson(LIBRARY_FILE, branch, libraryMetadata);
+        const library = readUnifiedLibrary(rawLibrary);
+        remote.scoutOrigins = await readScoutOrigins(rawLibrary);
         const sha = libraryMetadata.sha;
         Object.assign(remote, library, { librarySha: sha, sha, durationsSha: sha });
         if (withCovers) await verifyLegacy(branch, remote.migration);
@@ -281,11 +285,22 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
       const url = `${root}/contents/${marker.file}?ref=${encodeURIComponent(marker.branch)}`;
       return send(url, { label: marker.file, missing: true });
     }
+    async function libraryRevision(){
+      const repo=await send(root,{label:"accord-music-data"});
+      if(repo.private!==true||typeof repo.default_branch!=="string"||!repo.default_branch)throw Error("Archivio preferiti non privato o non disponibile.");
+      const file=await readFile(LIBRARY_FILE,repo.default_branch,{missing:true});
+      return file?fileSha(file,LIBRARY_FILE):null;
+    }
     const connectionOwner = settings.owner;
-    return { read, write, verify, verifyLegacy, assertCurrent, settings };
+    return { read, write, verify, verifyLegacy, assertCurrent, settings, libraryRevision };
   }
   return {
     uncertainWrite,
+    async favoriteSyncNeeded(){
+      if(!unified||uncertainWrite())return false;
+      if(favoritePending(store.state))return true;
+      return await client().libraryRevision()!==store.state.favoriteLibrarySha;
+    },
     async verifyUncertainWrite() {
       const saved = storage.getItem(UNCERTAIN_WRITE_KEY);
       const marker = uncertainWrite();
@@ -317,7 +332,8 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
       const connection = client(), remote = await connection.read();
       return findCollectionAlbum(remote.albums, album, store.links());
     },
-    async sync({ chooseConflicts, confirm, onProgress = () => {} }) {
+    async sync({ chooseConflicts, confirm, onProgress = () => {}, scoutRows = [], onScoutConfirmed = () => {} }) {
+      if(!unified&&scoutRows.length)throw Error("Sincronizzazione Scout richiede il catalogo unificato.");
       if (uncertainWrite()) throw new Error("Usa Verifica su GitHub prima di sincronizzare.");
       const durationSnapshot = store.durationSnapshot(), before = store.state;
       const linkSnapshot = unified ? store.linksSnapshot() : null;
@@ -379,9 +395,7 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
         }
       }
       const localPhysical = unified ? before.physical : [];
-      const physical = unified ? mergePhysicalRecords(before.physicalBase, localPhysical, remote.physical) : [];
-      const physicalOutgoing = unified && !equalPhysical(physical, remote.physical);
-      const physicalIncoming = unified && !equalPhysical(physical, localPhysical);
+      let physical = unified ? mergePhysicalRecords(before.physicalBase, localPhysical, remote.physical) : [];
       const durationState = before.durationBase ?? { owner, albums: [] };
       if (!durationState || typeof durationState !== "object" || Array.isArray(durationState)
           || typeof durationState.owner !== "string") throw new Error("Base durate locale non valida.");
@@ -422,6 +436,12 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
         merged = threeWayMerge([...base.values()], before.albums, remote.albums, choices, options);
         if (merged.conflicts.length) throw new Error("Completa tutte le scelte prima di sincronizzare.");
       }
+      const originalOrigins=remote.scoutOrigins?.records||[];
+      const scout=unified?reconcileScoutTransfers({physical,albums:merged.albums,origins:originalOrigins,trusted:remote.scoutOrigins?.trusted!==false,touched:[...(before.scoutPhysicalTouched||[]),...physicalTouchKeys(before.physicalBase,localPhysical)],rows:scoutRows}):{physical,records:[],confirmed:[]};
+      physical=scout.physical;
+      const originOutgoing=unified&&JSON.stringify(scout.records)!==JSON.stringify(originalOrigins);
+      const physicalOutgoing=unified&&!equalPhysical(physical,remote.physical);
+      const physicalIncoming=unified&&!equalPhysical(physical,localPhysical);
       const localIds = new Set(before.albums.map((row) => row.id));
       const durationLocal = [...before.albums];
       for (const row of merged.albums) {
@@ -448,6 +468,10 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
       for (const album of base.values()) if (!retained.has(album.id) && !deleted.has(album.id)) deleted.set(album.id, album);
       for (const id of retained) deleted.delete(id);
       const deletedAlbums = [...deleted.values()].sort((a, b) => a.id.localeCompare(b.id));
+      const favoriteRemote=unified&&Object.hasOwn(remote.extensions,FAVORITES_KEY)?readFavoriteDocument(remote.extensions[FAVORITES_KEY]):[];
+      const favorites=unified?reconcileFavorites({localIds:before.preferences.favoriteIds,base:before.favoriteBase,localIntents:before.favoriteIntents,mergeIntents:before.favoriteMergeIntents,remoteRecords:favoriteRemote,activeIds:merged.albums.map(a=>a.id),deletedIds:deletedAlbums.map(a=>a.id)}):null;
+      const favoritesOutgoing=unified&&JSON.stringify(favorites.records)!==JSON.stringify(favoriteRemote);
+      const favoritesIncoming=unified&&JSON.stringify(favorites.ids)!==JSON.stringify([...(before.preferences.favoriteIds||[])].sort((a,b)=>a.localeCompare(b)));
       const deletionsChanged = !equalAlbums(remote.deletedAlbums, deletedAlbums);
       const selected = new Map();
       for (const album of merged.albums) {
@@ -462,19 +486,23 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
       const coversOutgoing = Boolean((selected.size || remote.archive.length) && (archive.length !== remote.archive.length
         || archive.some((byte, index) => byte !== remote.archive[index])));
       const musicOutgoing = outgoing || deletionsChanged || !remote.deletionSync || !remote.deletionHistory;
-      const libraryOutgoing = unified && (migrating || musicOutgoing || durationOutgoing.length || physicalOutgoing || linksOutgoing);
+      const libraryOutgoing = unified && (migrating || musicOutgoing || durationOutgoing.length || physicalOutgoing || linksOutgoing || originOutgoing || favoritesOutgoing);
       if ((musicOutgoing || incoming || durationOutgoing.length || durationIncoming.length || coversOutgoing
-          || migrating || physicalOutgoing || physicalIncoming || linksOutgoing || linksIncoming)
+          || migrating || physicalOutgoing || physicalIncoming || linksOutgoing || linksIncoming || originOutgoing || favoritesOutgoing || favoritesIncoming)
           && !await confirm({ local: before.albums, remote: remote.albums, albums: merged.albums,
             durationOutgoing, durationIncoming, coversOutgoing,
             ...(unified ? { physicalOutgoing, physicalIncoming, migrating, linksOutgoing, linksIncoming,
-              linkChangesOutgoing, linkChangesIncoming } : {}) })) return false;
+              linkChangesOutgoing, linkChangesIncoming, favoritesOutgoing, favoritesIncoming } : {}) })) return false;
       connection.assertCurrent();
-      const libraryBytes = libraryOutgoing ? new TextEncoder().encode(JSON.stringify(createUnifiedLibrary({
+      const libraryDocument = libraryOutgoing ? createUnifiedLibrary({
         albums: merged.albums, deletedAlbums, physical, durations: durationMerge.entries,
         migration: remote.migration, extensions: linksOutgoing
           ? { ...remote.extensions, edition_links: editionLinksDocument(linksMerge.links) } : remote.extensions,
-      })) + "\n") : null;
+      }) : null;
+      if(libraryDocument&&favoritesOutgoing)libraryDocument.extensions={...libraryDocument.extensions,[FAVORITES_KEY]:favoriteDocument(favorites.records)};
+      if(libraryDocument&&(scout.records.length||Object.hasOwn(remote.extensions,SCOUT_ORIGIN_KEY))) await sealScoutOrigins(libraryDocument,scout.records);
+      const libraryBytes=libraryDocument?new TextEncoder().encode(JSON.stringify(libraryDocument)+"\n"):null;
+      const favoriteLibrarySha=unified?(libraryBytes?await gitBlobSha(libraryBytes):remote.librarySha):null;
       if (libraryBytes?.length > 100 * 1024 * 1024) throw new Error("library.json supera il limite GitHub di 100 MiB.");
       if (unified) await connection.verifyLegacy(remote.branch, remote.migration);
       for (const [id, data] of selected) await covers.put(id, data);
@@ -524,7 +552,7 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
           durationBase: { owner, albums: durationMerge.entries },
           syncOwner: owner, lastSync: new Date().toISOString(),
           ...(unified ? { physical, physicalBase: physical, physicalOwner: owner, libraryOwner: owner,
-            physicalSha: remote.migration.physical_sha, editionLinksBase: { owner, links: linksMerge.links } } : {}) }, durationSnapshot,
+            physicalSha: remote.migration.physical_sha, preferences:{...before.preferences,favoriteIds:favorites.ids},favoriteBase:favorites.records,favoriteIntents:[],favoriteMergeIntents:[],favoriteLibrarySha, editionLinksBase: { owner, links: linksMerge.links }, ...(before.scoutPhysicalTouched!==undefined?{scoutPhysicalTouched:[]}:{} ) } : {}) }, durationSnapshot,
         durationMerge.entries.filter((row) => retained.has(row.id)), linkSnapshot,
         unified ? localEditionLinks(linksMerge.links) : null);
         if (physicalPendingText !== null) storage.removeItem(LEGACY_PHYSICAL_WRITE_KEY);
@@ -533,6 +561,7 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
         throw new Error(`${error.message}${coversWritten || albumsWritten || durationsWritten || libraryWritten
           ? " Invio parziale gia' completato su GitHub; copia locale non confermata. Rileggi con Sincronizza." : ""}`);
       }
+      onScoutConfirmed(scout.confirmed);
       return true;
     },
   };

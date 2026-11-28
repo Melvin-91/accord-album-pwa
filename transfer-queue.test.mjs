@@ -40,54 +40,73 @@ test("offline wish intent is persistent and last explicit choice replaces previo
  assert.equal(localWishIntents().length,2);assert.equal(localWishIntents().find(x=>x.format==="CD").wanted,false);assert.equal(localWishIntents().find(x=>x.format==="Vinyl").wanted,true);
 });
 
-test("Scout purchase retries update one existing card and preserve the other format", async () => {
- const {importMatchedPurchases}=await import("./transfer-queue.mjs");
- const {createCollectionStore,COLLECTION_KEY}=await import("./collection-store.mjs");
- const {physicalKey}=await import("./physical-collection.mjs");
- const {scoutIdentity}=await import("./album-qol-v2.mjs");
- const album={id:"A".repeat(22),artist:"Artist",name:"Record",year:"2019",status:"queued",rating:null,genres:[],primary_genre:"",notes:"",cover_sha256:null,collections:[],tags:[],url:"https://open.spotify.com/album/"+"A".repeat(22)};
- const disk=new Map([[COLLECTION_KEY,JSON.stringify({albums:[album],physical:[{artist:"Artist",title:"Record",cd:true,vinyl:false}]})]]);
- const storage={getItem:k=>disk.get(k)??null,setItem:(k,v)=>disk.set(k,v),removeItem:k=>disk.delete(k)};
- const store=createCollectionStore(storage),receipts=[];
- const row={id:crypto.randomUUID(),artist:"Artist",album:"Record",automatic:true,format:"Vinyl"};
- let synced=false;
- const deps={store,albumKey:scoutIdentity,physicalKey,sync:async()=>synced,markPending(){},acknowledge:async rows=>receipts.push(...rows)};
- assert.deepEqual(await importMatchedPurchases([row],deps),[row]);
- assert.equal(receipts.length,0);
- synced=true;
- assert.deepEqual(await importMatchedPurchases([row],deps),[]);
- assert.deepEqual(receipts,[row]);
- const reopened=createCollectionStore(storage);
- assert.equal(reopened.state.albums.length,1);
- assert.deepEqual(reopened.state.physical,[{artist:"Artist",title:"Record",cd:true,vinyl:true}]);
-});
 
-test("cancellation of acknowledged purchase is automatic, format-specific and retriable",async()=>{
- const {importMatchedCancellations}=await import("./transfer-queue.mjs");
- const {scoutIdentity}=await import("./album-qol-v2.mjs");
- const title="Symphony of Enchanted Lands II (The Dark Secret)";
- const store={state:{albums:[{artist:"Rhapsody",name:title}],physical:[{artist:"Rhapsody",title,cd:true,vinyl:true}]},setPhysicalFormat(artist,title,key,value){this.state.physical.find(p=>p.artist===artist&&p.title===title)[key]=value}};
- const row={id:crypto.randomUUID(),artist:"Rhapsody",album:"Symphony Of Enchanted Lands II - The Dark Secret",format:"CD",cancelled:true,confirmedPurchase:true};
- const receipts=[];let synced=false;
- const deps={store,albumKey:scoutIdentity,sync:async()=>synced,markPending(){},acknowledge:async rows=>receipts.push(...rows)};
- assert.deepEqual(await importMatchedCancellations([row],deps),[row]);
- assert.equal(store.state.physical[0].cd,false);
- assert.equal(store.state.physical[0].vinyl,true);
- assert.equal(receipts.length,0);
- synced=true;
- assert.deepEqual(await importMatchedCancellations([row],deps),[]);
- assert.deepEqual(receipts,[row]);
- assert.equal(store.state.albums.length,1);
- assert.equal(store.state.physical[0].vinyl,true);
+const {reconcileScoutTransfers,scoutSupportKey,physicalTouchKeys,readScoutOrigins,sealScoutOrigins}=await import("./transfer-queue.mjs");
+const fakeAlbum={artist:"Fixture Artist",name:"Fixture Record"};
+const cd={artist:fakeAlbum.artist,title:fakeAlbum.name,cd:true,vinyl:false};
+const both={...cd,vinyl:true};
+const vinyl={...cd,cd:false,vinyl:true};
+const purchase=(format="CD")=>({id:crypto.randomUUID(),artist:fakeAlbum.artist,album:fakeAlbum.name,format,automatic:true});
+const cancel=(p,extras={})=>({id:crypto.randomUUID(),artist:p.artist,album:p.album,format:p.format,cancelled:true,purchase_ids:[p.id],...extras});
+const apply=(physical,rows,origins=[],extra={})=>reconcileScoutTransfers({physical,rows,origins,albums:[fakeAlbum],...extra});
+test("prior possession is preserved; Scout-created possession alone is removed",()=>{
+ const p=purchase(),c=cancel(p);
+ const existed=apply([both],[p]);
+ assert.equal(existed.records[0].origin,"preexisting");
+ const kept=apply(existed.physical,[c],existed.records);
+ assert.deepEqual(kept.physical,[both]);assert.deepEqual(kept.confirmed,[c]);
+ const added=apply([vinyl],[p]);
+ assert.equal(added.records[0].origin,"added");
+ const removed=apply(added.physical,[c],added.records);
+ assert.deepEqual(removed.physical,[vinyl]);assert.deepEqual(removed.confirmed,[c]);
 });
-test("unconfirmed or ambiguous cancellations are retained without altering possession",async()=>{
- const {importMatchedCancellations}=await import("./transfer-queue.mjs");
- const {scoutIdentity}=await import("./album-qol-v2.mjs");
- const store={state:{albums:[],physical:[{artist:"Artist",title:"Record",cd:true}]},setPhysicalFormat(){assert.fail("Unexpected write")}};
- const deps={store,albumKey:scoutIdentity,sync:async()=>assert.fail("Unexpected sync"),markPending(){assert.fail("Unexpected pending")},acknowledge:async()=>assert.fail("Unexpected receipt")};
- const row={id:crypto.randomUUID(),artist:"Artist",album:"Record",format:"CD",cancelled:true,confirmedPurchase:false};
- assert.deepEqual(await importMatchedCancellations([row],deps),[row]);
- store.state.physical.push({artist:"Artist",title:"Record!",cd:true});
- const ambiguous={...row,confirmedPurchase:true};
- assert.deepEqual(await importMatchedCancellations([ambiguous],deps),[ambiguous]);
+test("legacy receipts, missing provenance and uncertain identity never remove possession",()=>{
+ const p=purchase(), c=cancel(p,{confirmedPurchase:true});
+ assert.deepEqual(apply([both],[c]).physical,[both]);assert.deepEqual(apply([both],[c]).confirmed,[]);
+ const keep=apply([both],[{...c,decision:"keep"}]);
+ assert.deepEqual(keep.physical,[both]);assert.equal(keep.confirmed.length,1);
+ const remove=apply([both],[{...c,decision:"remove"}]);
+ assert.deepEqual(remove.physical,[vinyl]);assert.equal(remove.confirmed.length,1);
+ const ambiguous=apply([both],[{...c,decision:"remove"}],[],{albums:[fakeAlbum,{...fakeAlbum}]});
+ assert.deepEqual(ambiguous.physical,[both]);assert.equal(ambiguous.confirmed.length,0);
+});
+test("retry after lost receipt never re-adds or removes an independently changed format",()=>{
+ const p=purchase(), c=cancel(p), first=apply([vinyl],[p]);
+ const repeat=apply(first.physical,[p],first.records);
+ assert.deepEqual(repeat.records,first.records);assert.deepEqual(repeat.confirmed,[p]);
+ const cancelled=apply(first.physical,[c],first.records);
+ const readded=apply([both],[c],cancelled.records,{touched:[scoutSupportKey(cd.artist,cd.title,"CD")]});
+ assert.deepEqual(readded.physical,[both]);assert.deepEqual(readded.confirmed,[c]);
+ assert.deepEqual(apply([vinyl],[p],first.records,{touched:[scoutSupportKey(cd.artist,cd.title,"CD")]}).physical,[vinyl]);
+});
+test("independent edits and older client writes make added provenance uncertain, other format does not",async()=>{
+ const p=purchase(), c=cancel(p), first=apply([vinyl],[p]);
+ const key=scoutSupportKey(cd.artist,cd.title,"CD");
+ assert.deepEqual(physicalTouchKeys([vinyl],[both]),[key]);
+ assert.deepEqual(apply([both],[c],first.records,{touched:[key]}).confirmed,[]);
+ const other=apply([both],[c],first.records,{touched:[scoutSupportKey(cd.artist,cd.title,"Vinyl")]});
+ assert.deepEqual(other.physical,[vinyl]);
+ const doc=await sealScoutOrigins({music:{updated_at:"fixture"},physical:[both],extensions:{extra:{ok:true}}},first.records);
+ assert.equal((await readScoutOrigins(doc)).trusted,true);
+ doc.music.updated_at="legacy change";
+ const stale=await readScoutOrigins(doc);assert.equal(stale.trusted,false);
+ assert.deepEqual(apply([both],[c],stale.records,{trusted:stale.trusted}).confirmed,[]);
+ assert.deepEqual(doc.extensions.extra,{ok:true});
+});
+test("a newer purchase protects against stale cancellation; new purchase after resolved cancellation works",()=>{
+ const p=purchase(), c=cancel(p), first=apply([],[p]), newer=purchase();
+ const overlapping=apply(first.physical,[newer],first.records);
+ assert.equal(overlapping.records.find(r=>r.id===p.id).origin,"unknown");
+ assert.deepEqual(apply(overlapping.physical,[c],overlapping.records).confirmed,[]);
+ const resolved=apply(first.physical,[c],first.records);
+ const again=apply(resolved.physical,[newer],resolved.records);
+ assert.equal(again.records.find(r=>r.id===newer.id).origin,"added");
+ assert.equal(apply(again.physical,[cancel(newer)],again.records).physical[0].cd,false);
+});
+test("cancellation referencing a different album, format, or missing claim cannot remove owned CD",()=>{
+ const p=purchase(),first=apply([],[p]),c=cancel(p);
+ for(const row of [{...c,purchase_ids:[crypto.randomUUID()]},{...c,purchase_ids:[p.id,crypto.randomUUID()]},{...c,format:"Vinyl"}]){
+  const current=apply([both],[row],first.records);
+  assert.deepEqual(current.physical,[both]);assert.equal(current.confirmed.length,0);
+ }
 });
