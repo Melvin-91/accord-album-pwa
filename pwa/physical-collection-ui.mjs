@@ -2,7 +2,7 @@ import { csvPhysical, parsePhysicalCsv, physicalDocument } from './physical-coll
 
 const formats = [['cd', 'CD'], ['vinyl', 'Vinile']];
 
-export function initializePhysicalCollection({ store, report, render }) {
+export function initializePhysicalCollection({ store, report, render, confirmImport }) {
   const openTools = document.getElementById('openPhysicalTools');
   const albumList = document.getElementById('albumList');
   const addDialog = document.getElementById('addDialog');
@@ -218,7 +218,9 @@ export function initializePhysicalCollection({ store, report, render }) {
       const rows = parsePhysicalCsv(await file.text()).filter((row) => row.cd || row.vinyl);
       if (!addDialog.open || panel.hidden || busy) return;
       if (!rows.length) throw new Error('Il CSV non contiene CD o vinili contrassegnati.');
-      if (!confirm(`Importare ${rows.length} righe nella raccolta?`)) return;
+      if (!await confirmImport(`Importare ${rows.length} righe nella raccolta?`,{title:"Importa supporti",accept:"Importa"})) return;
+      if (!addDialog.open || panel.hidden || busy) return;
+      store.assertCurrent();
       store.addPhysical(rows);
       render();
       notice(`Importazione conclusa: ${rows.length} righe elaborate.`);
