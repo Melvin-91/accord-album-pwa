@@ -364,3 +364,66 @@
  :root[data-accord-suite][data-text-scale=larger] .suite-confirm-actions{grid-template-columns:1fr}
  :root[data-accord-suite][data-text-scale=larger] .suite-support-row .suite-view-picker{grid-template-columns:1fr}
 }
+
+/* 6.4.24 — identical panel shell, bounded content and compact information. */
+:root[data-accord-suite] dialog.suite-panel[open]:not(.suite-confirm){
+ position:fixed;inset:0;margin:auto;display:flex;flex-direction:column;box-sizing:border-box;
+ width:min(580px,calc(100vw - 24px));max-width:calc(100vw - 24px);
+ height:fit-content;min-height:0;max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+ padding:0;overflow:hidden;border-radius:var(--radius-dialog);overscroll-behavior:contain;
+}
+[data-accord-suite] .suite-panel>.dialog-heading,
+[data-accord-suite] .suite-panel-form>.dialog-heading{
+ flex:0 0 auto;display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;
+ gap:8px;margin:0;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--surface);
+}
+[data-accord-suite] .suite-panel .dialog-heading h2{font-size:1.125rem;line-height:1.3;font-weight:600;letter-spacing:-.02em;margin:0}
+[data-accord-suite] .suite-panel .dialog-heading button{min-width:44px;min-height:44px;width:44px;padding:8px;display:grid;place-items:center;flex-shrink:0;margin:0}
+[data-accord-suite] .suite-panel .dialog-heading button .command-icon{margin:0}
+[data-accord-suite] .suite-panel-body{min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;padding:12px 14px;flex:1 1 auto;align-content:start;scroll-padding-block:12px}
+[data-accord-suite] dialog.suite-panel>form.suite-panel-body{display:grid;gap:10px;margin:0;align-content:start}
+[data-accord-suite] .suite-panel .suite-panel-body>.suite-settings-panel{padding:12px;gap:8px;margin:0}
+[data-accord-suite] .suite-panel .suite-settings{gap:10px}
+[data-accord-suite] .suite-panel .suite-settings-advanced{padding-inline:12px}
+[data-accord-suite] .suite-panel .suite-settings-advanced>div{gap:8px;padding-bottom:12px}
+[data-accord-suite] .suite-panel .suite-settings-panel label{font-size:.8125rem}
+[data-accord-suite] .suite-panel .suite-settings-panel select{min-height:44px}
+[data-accord-suite] .suite-panel>.dialog-actions{position:static!important;flex:0 0 auto;padding:10px 14px!important;margin:0!important;border-top:1px solid var(--line);background:var(--surface)}
+[data-accord-suite] .suite-panel>.suite-panel-body{display:grid;gap:10px}
+[data-accord-suite] .suite-panel>.suite-panel-body>p{margin:0}
+[data-accord-suite] .suite-information{max-width:500px!important}
+[data-accord-suite] .suite-statistics{display:grid;gap:12px;align-content:start;min-width:0;font-size:.875rem;line-height:1.4}
+[data-accord-suite] .suite-stat-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+[data-accord-suite] .suite-stat-metric{display:grid;gap:2px;align-content:start;padding:8px 10px;background:var(--raised);border:1px solid var(--line);border-radius:var(--radius-control);min-width:0}
+[data-accord-suite] .suite-stat-metric span{font-size:.75rem;color:var(--muted)}
+[data-accord-suite] .suite-stat-metric strong{font-size:1.125rem;color:var(--accent);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+[data-accord-suite] .suite-statistics p{margin:0;line-height:1.4}
+[data-accord-suite] .suite-stat-group{min-width:0;border-top:1px solid var(--line);padding-top:8px}
+[data-accord-suite] .suite-stat-group h3{font-size:.9375rem;font-weight:600;margin:0 0 4px}
+[data-accord-suite] .suite-stat-list{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin:0}
+[data-accord-suite] .suite-stat-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:3px 0}
+[data-accord-suite] .suite-stat-row dt{min-width:0;overflow-wrap:anywhere;color:var(--ink)}
+[data-accord-suite] .suite-stat-row dd{margin:0;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:visible;max-height:none}
+[data-accord-suite] dialog:not(.suite-panel,.suite-confirm,.suite-sheet)>.dialog-heading,
+[data-accord-suite] dialog:not(.suite-panel,.suite-confirm,.suite-sheet)>.dialog-top{
+ position:sticky;top:0;z-index:2;background:var(--surface);align-items:center;flex-wrap:nowrap;padding-block:4px;margin-bottom:10px;
+}
+[data-accord-suite] dialog:not(.suite-confirm) :is(.dialog-heading,.dialog-top) button{min-width:44px;min-height:44px}
+[data-accord-suite] .suite-offer-card .simple-disclosure{margin:0;padding:0;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent}
+[data-accord-suite] .suite-offer-card .simple-disclosure>summary{padding:0;min-height:44px}
+[data-accord-suite] .suite-offer-card .simple-disclosure[open]>p{padding-bottom:6px}
+[data-accord-suite] .suite-offer-card{gap:4px;padding:12px}
+[data-accord-suite] .suite-offer-card .full-link{min-height:44px}
+
+@media(max-width:360px){
+ :root[data-accord-suite] dialog.suite-panel[open]:not(.suite-confirm){width:calc(100vw - 16px);max-width:calc(100vw - 16px)}
+ [data-accord-suite] .suite-panel-body{padding:10px}
+ [data-accord-suite] .suite-panel .suite-panel-body>.suite-settings-panel{padding:10px}
+ [data-accord-suite] .suite-panel .suite-settings-panel select{padding-inline:8px}
+}
+
+/* Content must scroll, not shrink whole settings rows. */
+[data-accord-suite] .suite-panel .suite-settings{grid-auto-rows:max-content;align-content:start}
+[data-accord-suite] .suite-panel .suite-settings-panel>button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:8px 12px;font-size:.8125rem;line-height:1.4;white-space:normal}
+[data-accord-suite] .suite-panel-body.suite-settings>p,[data-accord-suite] .suite-panel-body.suite-settings>h3{margin:0}
+[data-accord-suite] .suite-panel .settings-list{min-height:max-content}

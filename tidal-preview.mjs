@@ -15,7 +15,7 @@ export function openTidalPreview(document, album) {
   if (globalThis.navigator?.onLine === false) throw new Error("L'anteprima TIDAL richiede una connessione Internet.");
   document.querySelector(".tidal-preview-dialog")?.close();
   const dialog = document.createElement("dialog");
-  dialog.className = "tidal-preview-dialog";
+  dialog.className = "tidal-preview-dialog suite-panel";
   dialog.setAttribute("aria-label", "Anteprima ufficiale TIDAL");
   const heading = document.createElement("div");
   heading.className = "dialog-heading";
@@ -23,7 +23,7 @@ export function openTidalPreview(document, album) {
   title.textContent = `${album.artist} · ${album.name}`;
   const close = document.createElement("button");
   close.type = "button";
-  close.textContent = "Chiudi anteprima";
+  close.setAttribute("aria-label","Chiudi"); close.setAttribute("data-command-icon","close");
   close.addEventListener("click", () => dialog.close());
   heading.append(title, close);
   const note = document.createElement("p");
@@ -41,7 +41,8 @@ export function openTidalPreview(document, album) {
   external.href = url;
   external.target = "_blank";
   external.rel = "noopener noreferrer";
-  dialog.append(heading, note, external, frame);
+  const body=document.createElement("div"); body.className="suite-panel-body"; body.append(note,external,frame);
+  dialog.append(heading,body);
   dialog.addEventListener("close", () => {
     frame.src = "about:blank";
     frame.remove();

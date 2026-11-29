@@ -67,7 +67,7 @@ export function commandIconName(label) {
     [/\bneutro\b|\bneutral\b/, "neutral"],
     [/da ascoltare|\bqueued\b/, "clock"],
     [/in ascolto|\blistening\b/, "headphones"],
-    [/^conferma\b/, "check"],
+    [/^conferma\b|^(?:segna )?acquistato\b/, "check"],
     [/interrompi|\bferma\b|\bstop\b/, "stop"],
     [/durat|tempo disponibile/, "clock"],
     [/unisci|unione/, "merge"],

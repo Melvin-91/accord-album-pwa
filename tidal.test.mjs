@@ -556,24 +556,24 @@ test("active root/copy modules and tests match; precache covers modules, version
   const sw = readFileSync(new URL("./sw.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("./collection.css", import.meta.url), "utf8");
   assert.match(css, /min-width: 0/);
-  assert.match(html, /v6\.4\.23/); assert.match(sw, /v6\.4\.23/);
+  assert.match(html, /v6\.4\.24/); assert.match(sw, /v6\.4\.24/);
   assert.match(html, /connect-src[^;]*https:\/\/openapi\.tidal\.com https:\/\/auth\.tidal\.com/);
   assert.match(html, /frame-src https:\/\/embed\.tidal\.com;/);
-  assert.match(sw, /collection-app\.mjs\?v=70/); assert.match(sw, /collection\.css\?v=22/);
+  assert.match(sw, /collection-app\.mjs\?v=71/); assert.match(sw, /collection\.css\?v=22/);
   assert.match(sw, /tidal\.mjs\?v=18/); assert.doesNotMatch(sw, /tidal-ui\.mjs/);
   for (const mirror of mirrors) {
     const mirrorHtml = readFileSync(new URL("index.html", mirror), "utf8");
     const mirrorWorker = readFileSync(new URL("sw.js", mirror), "utf8");
     const assetPrefix = new URL(mirror).pathname.endsWith("/pwa/") ? "../assets/" : "./assets/";
-    assert.match(mirrorHtml, /v6\.4\.23/); assert.match(mirrorWorker, /v6\.4\.23/);
+    assert.match(mirrorHtml, /v6\.4\.24/); assert.match(mirrorWorker, /v6\.4\.24/);
     assert.ok(mirrorHtml.includes(`href="${assetPrefix}accord-192.png?brand=album-1445"`));
     assert.ok(mirrorWorker.includes(`"${assetPrefix}malt_metal.ico"`));
     assert.doesNotMatch(mirrorHtml, /streaming-qobuz/);
-    for (const file of ["collection-app.mjs?v=70", "collection.css?v=22", "collection-qol.mjs?v=4", "collection-qol.mjs?v=6", "command-icons.mjs?v=7", "core.mjs?v=54", "tidal.mjs?v=18", "tidal-preview.mjs?v=1",
+    for (const file of ["collection-app.mjs?v=71", "collection.css?v=22", "collection-qol.mjs?v=4", "collection-qol.mjs?v=6", "command-icons.mjs?v=7", "core.mjs?v=54", "tidal.mjs?v=18", "tidal-preview.mjs?v=2",
       "physical-collection.css?v=3", "physical-collection.mjs?v=2", "unified-library.mjs?v=1", "physical-collection-ui.mjs?v=4",
-      "qobuz.mjs?v=12", "music-app-links.mjs?v=8", "album-association.mjs?v=16", "music-library-choices.mjs?v=2", "service-requests.mjs?v=4",
+      "qobuz.mjs?v=12", "music-app-links.mjs?v=8", "album-association.mjs?v=17", "music-library-choices.mjs?v=2", "service-requests.mjs?v=4",
       "collection-store.mjs?v=18", "collection-sync.mjs?v=13", "favorites-sync.mjs?v=1", "duration-sync.mjs?v=1", "collection-services.mjs?v=22", "music-suggestion-filters.mjs?v=4",
-      "music-completion.mjs?v=7", "edition-comparison.mjs?v=4", "music-continuity.mjs?v=13", "ui.mjs?v=25"]) {
+      "music-completion.mjs?v=7", "edition-comparison.mjs?v=5", "music-continuity.mjs?v=13", "ui.mjs?v=25"]) {
       assert.ok(mirrorWorker.includes(file), `${file} is cached by the PWA mirror at ${mirror}`);
     }
   }

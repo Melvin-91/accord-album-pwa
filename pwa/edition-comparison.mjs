@@ -48,11 +48,12 @@ export function editionComparisonData(records, provider) {
 export function showEditionComparison(records, provider) {
   const editions = editionComparisonData(records, provider);
   const dialog = document.createElement("dialog");
-  dialog.className = "album-comparison-dialog";
+  dialog.className = "album-comparison-dialog suite-panel";
+  dialog.setAttribute("aria-label", "Confronto edizioni");
   const heading = document.createElement("h2");
   heading.textContent = `Confronto edizioni · ${{ spotify: "Spotify", tidal: "TIDAL", qobuz: "Qobuz" }[provider]}`;
   const note = document.createElement("p");
-  note.textContent = "Differenze in evidenza. Solo metadati disponibili; quelli mancanti non vengono stimati. Chiudi per tornare alla scelta, senza aggiunte o associazioni.";
+  note.textContent = "Le differenze sono evidenziate. I dati mancanti restano non disponibili.";
   const table = document.createElement("table");
   const fields = [
     ["Artista", (edition) => edition.artist],
@@ -103,9 +104,11 @@ export function showEditionComparison(records, provider) {
   tableWrapper.className = "edition-comparison-table";
   tableWrapper.append(table);
   const close = document.createElement("button");
-  close.type = "button"; close.className = "secondary"; close.textContent = "Chiudi";
+  close.type = "button"; close.className = "secondary"; close.setAttribute("aria-label","Chiudi"); close.setAttribute("data-command-icon","close");
   close.addEventListener("click", () => dialog.close());
-  dialog.append(heading, note, tableWrapper, close);
+  const headerBar=document.createElement("div"); headerBar.className="dialog-heading"; headerBar.append(heading,close);
+  const body=document.createElement("div"); body.className="suite-panel-body"; body.append(note,tableWrapper);
+  dialog.append(headerBar,body);
   document.body.append(dialog);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   dialog.showModal();
