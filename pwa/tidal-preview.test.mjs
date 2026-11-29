@@ -27,9 +27,9 @@ class Element extends EventTarget {
 }
 test("preview is explicit, text-safe and tears down the iframe on close and when replaced", () => {
   const document = { body: new Element("body"), createElement: (tag) => new Element(tag),
-    querySelector: () => document.body.children.find((child) => child.className === "tidal-preview-dialog") };
+    querySelector: () => document.body.children.find((child) => child.className?.split(" ").includes("tidal-preview-dialog")) };
   const before = structuredClone(album);
-  const first = openTidalPreview(document, album), frame = first.children.at(-1);
+  const first = openTidalPreview(document, album), frame = first.children[1].children.at(-1);
   assert.equal(frame.tagName, "iframe");
   assert.equal(frame.src, "https://embed.tidal.com/albums/42");
   assert.equal(frame.attributes.get("allow"), "encrypted-media");

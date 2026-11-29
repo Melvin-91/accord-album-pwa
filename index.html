@@ -6,20 +6,20 @@
   <meta name="theme-color" content="#15191e">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com https://resources.tidal.com https://static.qobuz.com; connect-src 'self' https://api.github.com https://api.spotify.com https://accounts.spotify.com https://openapi.tidal.com https://auth.tidal.com https://www.qobuz.com; frame-src https://embed.tidal.com; object-src 'none'; base-uri 'none'; form-action 'self'">
-  <title>Accord Album v6.4.23 · La mia raccolta</title>
+  <title>Accord Album v6.4.24 · La mia raccolta</title>
   <meta name="application-name" content="Accord Album"><meta name="apple-mobile-web-app-title" content="Accord Album">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/accord-180.png?brand=album-1445">
   <link rel="icon" href="./assets/accord-192.png?brand=album-1445">
   <link rel="manifest" href="./manifest.json?brand=album-1445">
   <link rel="stylesheet" href="./collection.css?v=22">
   <link rel="stylesheet" href="./physical-collection.css?v=3">
-  <link rel="stylesheet" href="./suite.css?v=14">
+  <link rel="stylesheet" href="./suite.css?v=15">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <img src="./assets/accord-180.png?brand=album-1445" width="48" height="48" alt="" aria-hidden="true">
-      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.4.23</span></div>
+      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.4.24</span></div>
     </div>
     <div class="suite-header-actions"><span id="headerSyncState" class="sync-state">Solo sul dispositivo</span><a class="suite-companion" data-suite-companion href="https://music-wishlist-monitor.henryfelber.workers.dev/" aria-label="Apri Accord Scout"><svg class="command-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 7h13m-4-4 4 4-4 4M17 17H4m4-4-4 4 4 4"/></svg><span>Scout</span></a></div>
   </header>
@@ -85,7 +85,7 @@
     </div>
   </dialog>
   <dialog id="addDialog" aria-labelledby="addTitle">
-    <div class="dialog-heading"><h2 id="addTitle">Aggiungi album</h2><button type="button" data-close="addDialog" aria-label="Chiudi aggiunta album">Chiudi</button></div>
+    <div class="dialog-heading"><h2 id="addTitle">Aggiungi album</h2><button type="button" data-close="addDialog" aria-label="Chiudi aggiunta album" data-command-icon="close"></button></div>
     <div id="catalogBody" role="region" aria-label="Ricerca e risultati album" tabindex="0">
       <button id="openPhysicalTools" class="secondary" type="button" data-command-icon="record">Aggiungi CD o vinile non presente nei cataloghi</button>
       <form id="catalogForm" class="suite-form">
@@ -115,9 +115,9 @@
       <div id="catalogResults" class="suite-catalog-results"></div>
     </div>
   </dialog>
-  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
+  <dialog id="settingsDialog" class="suite-panel" aria-labelledby="settingsTitle">
     <div class="dialog-heading"><h2 id="settingsTitle">Impostazioni</h2><button type="button" data-close="settingsDialog" aria-label="Chiudi" data-command-icon="close"></button></div>
-    <div class="suite-settings">
+    <div class="suite-settings suite-panel-body">
     <section id="suiteAppearance" class="suite-settings-panel" aria-label="Aspetto e accessibilità"></section>
     <details class="filter-disclosure suite-settings-advanced"><summary>Integrazione Scout e backup</summary><div><label>Importa una copia dei dati Scout (monitoraggio e spesa)<input id="qolScoutFile" type="file" accept=".json,application/json"></label><p id="qolScoutStatus" class="muted"></p><button id="qolScoutClear" type="button" class="secondary">Rimuovi dati Scout importati</button><button id="qolScoutRead" type="button" class="secondary">Aggiorna dati da Scout</button><button id="qolArtExport" type="button" class="secondary">Esporta schede personali per Scout</button></div></details>
     <section class="suite-settings-panel">
@@ -178,16 +178,16 @@
     </div></details>
     </div>
   </dialog>
-  <dialog id="duplicatesDialog" aria-labelledby="duplicatesTitle">
-    <div class="dialog-heading"><h2 id="duplicatesTitle">Unisci i duplicati</h2><button type="button" data-close="duplicatesDialog">Chiudi</button></div>
-    <p>Controlla la proposta. Conferma per unire le copie; nessuna modifica avviene prima.</p>
-    <div id="duplicateContent"></div>
+  <dialog id="duplicatesDialog" class="suite-panel" aria-labelledby="duplicatesTitle">
+    <div class="dialog-heading"><h2 id="duplicatesTitle">Unisci i duplicati</h2><button type="button" data-close="duplicatesDialog" aria-label="Chiudi" data-command-icon="close"></button></div>
+    <div class="suite-panel-body"><p>Controlla la proposta. Conferma per unire le copie; nessuna modifica avviene prima.</p>
+    <div id="duplicateContent"></div></div>
     <div class="dialog-actions"><button id="duplicatePrevious" type="button" class="secondary">Indietro</button><button id="duplicateNext" type="button" class="secondary">Avanti</button><button id="removeDuplicates" type="button" disabled>Unisci copie</button></div>
   </dialog>
-  <dialog id="quickReviewDialog" aria-label="Revisione rapida degli album"></dialog>
+  <dialog id="quickReviewDialog" class="suite-panel" aria-label="Revisione rapida degli album"></dialog>
   <dialog id="choiceDialog" aria-label="Conferma operazione"></dialog>
   <dialog id="qolActionsDialog" class="suite-sheet suite-album-actions" aria-labelledby="qolActionsTitle"><div class="dialog-heading"><h2 id="qolActionsTitle">Gestisci album</h2><button type="button" id="qolActionsClose" aria-label="Chiudi" data-command-icon="close"></button></div><p id="actionFeedback" role="status" hidden></p><div id="qolActionsBody" class="suite-sheet-body"></div></dialog>
   <noscript>Attiva JavaScript per usare la raccolta. I dati locali non vengono modificati senza JavaScript.</noscript>
-  <script type="module" src="./collection-app.mjs?v=70"></script>
+  <script type="module" src="./collection-app.mjs?v=71"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 import { validEdition, sourceIdentity, editionLink } from "./music-continuity.mjs?v=13";
 import { nativeMusicLink, configureMusicAppLink } from "./music-app-links.mjs?v=7";
-import { showEditionComparison } from "./edition-comparison.mjs?v=4";
+import { showEditionComparison } from "./edition-comparison.mjs?v=5";
 import { associationCaptions, libraryChoice, manuallyUnavailable, readLibraryChoices,
   writeLibraryChoice } from "./music-library-choices.mjs?v=2";
 
@@ -52,7 +52,7 @@ export function openPlaybackServiceDialog({ storage, album, provider, report }) 
     empty.textContent = "Non ci sono altri servizi gia' collegati. Associa prima un'edizione dal menu dell'album.";
     dialog.append(empty);
   }
-  const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla";
+  const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla"; cancel.className="secondary";
   cancel.addEventListener("click", () => dialog.close()); dialog.append(cancel);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   document.body.append(dialog); dialog.showModal();
@@ -73,7 +73,7 @@ export function associationLinkId(provider, value) {
 
 export function openEditionChooser({ provider, load, selected, search, query = "", sourceAlbum = null, observed = () => {},
   searchNow = false, focusLink = false }) {
-  const dialog = document.createElement("dialog"); dialog.setAttribute("aria-label", "Associa edizione");
+  const dialog = document.createElement("dialog"); dialog.className="suite-panel"; dialog.setAttribute("aria-label", "Associa edizione");
   const heading = document.createElement("h2"); heading.textContent = `Associa edizione · ${provider.toUpperCase()}`;
   const notice = document.createElement("p");
   notice.textContent = "Cerca nel catalogo oppure incolla il link dell'album, poi scegli l'edizione da associare. Nessuna aggiunta ai preferiti.";
@@ -96,10 +96,13 @@ export function openEditionChooser({ provider, load, selected, search, query = "
   });
   const actions = document.createElement("div"); actions.className = "dialog-actions";
   const read = document.createElement("button"); read.type = "button"; read.textContent = "Leggi album dal link";
-  const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla";
+  const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla"; cancel.className="secondary";
   label.append(read);
   actions.append(compare, cancel);
-  dialog.append(heading, notice, searchLabel, catalog, label, status, results, actions); document.body.append(dialog);
+  const header=document.createElement("div"); header.className="dialog-heading";
+  const closeButton=document.createElement("button"); closeButton.type="button"; closeButton.setAttribute("aria-label","Chiudi"); closeButton.setAttribute("data-command-icon","close"); closeButton.addEventListener("click",()=>dialog.close()); header.append(heading,closeButton);
+  const body=document.createElement("div"); body.className="suite-panel-body"; body.append(notice,searchLabel,catalog,label,status,results);
+  dialog.append(header,body,actions); document.body.append(dialog);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   cancel.addEventListener("click", () => dialog.close());
   const readCatalog = async (fromLink) => {
@@ -240,7 +243,7 @@ export function openEditionAssociationDialog({ album, edition, provider, save, o
   const status = document.createElement("p"); status.setAttribute("role", "status");
   const actions = document.createElement("div"); actions.className = "dialog-actions";
   const confirm = document.createElement("button"); confirm.type = "button"; confirm.textContent = "Associa";
-  const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla";
+  const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla"; cancel.className="secondary";
   cancel.className="secondary";cancel.autofocus=true;confirm.className="primary-action";actions.className="suite-confirm-actions";actions.append(cancel, confirm); dialog.append(heading, notice, label, status, actions);
   document.body.append(dialog);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
@@ -267,7 +270,7 @@ export function openEditionAssociationDialog({ album, edition, provider, save, o
 export function openAssociationDialog({ albums, links, provider, search, guard, save, report, closed, targetIds = null,
   unavailableIds = [], observed = () => {} }) {
   const count = targetIds === null ? albums.length : albums.filter(album => targetIds.includes(album.id)).length;
-  const dialog = document.createElement("dialog");
+  const dialog = document.createElement("dialog"); dialog.className="suite-panel";
   const scope = targetIds === null ? `${count} album dell'intera raccolta` : `${count} album nei filtri attivi`;
   dialog.setAttribute("aria-label", targetIds === null ? "Associa gli album della raccolta" : "Associa gli album filtrati");
   const heading = document.createElement("h2"); heading.textContent = `Associa tutti a ${provider.toUpperCase()}`;
@@ -280,12 +283,16 @@ export function openAssociationDialog({ albums, links, provider, search, guard, 
   const actions = document.createElement("div"); actions.className = "dialog-actions";
   const start = document.createElement("button"); start.type = "button"; start.textContent = "Cerca negli album filtrati";
   const apply = document.createElement("button"); apply.type = "button"; apply.textContent = "Associa corrispondenze"; apply.disabled = true;
-  const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla";
-  actions.append(start, apply, cancel); dialog.append(heading, notice, status, preview, actions); document.body.append(dialog);
+  const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla"; cancel.className="secondary";
+  actions.append(start, apply, cancel);
+  const header=document.createElement("div"); header.className="dialog-heading";
+  const closeButton=document.createElement("button"); closeButton.type="button"; closeButton.setAttribute("aria-label","Chiudi"); closeButton.setAttribute("data-command-icon","close"); header.append(heading,closeButton);
+  const body=document.createElement("div"); body.className="suite-panel-body"; body.append(notice,status,preview);
+  dialog.append(header,body,actions); document.body.append(dialog);
   let running = false, cancelled = false, plan = null;
   const check = () => { if (cancelled || !dialog.open) throw new Error("Ricerca annullata: nessuna associazione salvata."); guard(); };
   const close = () => { cancelled = true; if (!running) dialog.close(); else status.textContent = "Interruzione: attendo la lettura corrente. Nessuna modifica salvata."; };
-  cancel.addEventListener("click", close);
+  cancel.addEventListener("click", close); closeButton.addEventListener("click", close);
   dialog.addEventListener("cancel", event => { event.preventDefault(); close(); });
   dialog.addEventListener("close", () => { dialog.remove(); closed(); }, { once: true });
   start.addEventListener("click", async () => {

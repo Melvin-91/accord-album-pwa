@@ -136,24 +136,24 @@ test("link chooser reads exact album metadata before confirmation and ignores ca
       const dialog = openEditionChooser({ provider,
         load: async value => { reads++; assert.equal(value, id); return { ...source, id }; },
         selected: record => { selected++; assert.equal(record.id, id); } });
-      dialog.children[4].children[0].value = url;
-      const read = dialog.children[4].children[1];
+      dialog.children[1].children[3].children[0].value = url;
+      const read = dialog.children[1].children[3].children[1];
       assert.equal(reads, 0); assert.equal(selected, 0);
       await read.events.click();
       assert.equal(reads, 1); assert.equal(selected, 0); assert.equal(dialog.open, true);
-      dialog.children[6].children[0].children[1].events.click();
+      dialog.children[1].children[5].children[0].children[1].events.click();
       assert.equal(selected, 1); assert.equal(dialog.open, false);
     }
     let release, selected = 0;
     const dialog = openEditionChooser({ provider: "tidal",
       load: () => new Promise(resolve => { release = resolve; }), selected: () => { selected++; } });
-    const [input, read] = dialog.children[4].children, [compare, cancel] = dialog.children.at(-1).children;
+    const [input, read] = dialog.children[1].children[3].children, [compare, cancel] = dialog.children.at(-1).children;
     input.value = source.url;
     await read.events.click();
-    assert.match(dialog.children[5].textContent, /servizio scelto/);
+    assert.match(dialog.children[1].children[4].textContent, /servizio scelto/);
     input.value = candidate.url;
     const pending = read.events.click();
-    cancel.events.click(); release(candidate); await pending;
+    dialog.children[0].children[1].events.click(); release(candidate); await pending;
     assert.equal(selected, 0);
   } finally { globalThis.document = previous; }
 });
@@ -219,17 +219,17 @@ test("one chooser keeps catalog search and shared album links together for all t
         },
         load: async value => { reads++; assert.equal(value, id); return album; },
         selected: record => { selected++; assert.equal(record.id, id); } });
-      assert.equal(dialog.children[2].children[0].value, "Band Album");
-      assert.equal(dialog.children[4].children[0].type, "text");
-      await dialog.children[3].events.click();
+      assert.equal(dialog.children[1].children[1].children[0].value, "Band Album");
+      assert.equal(dialog.children[1].children[3].children[0].type, "text");
+      await dialog.children[1].children[2].events.click();
       assert.equal(searches, 1); assert.equal(dialog.open, true); assert.equal(selected, 0);
-      assert.match(dialog.children[5].textContent, /parziali/);
-      assert.equal(dialog.children[6].children.length, 1);
-      dialog.children[4].children[0].value = url;
-      await dialog.children[4].children[1].events.click();
+      assert.match(dialog.children[1].children[4].textContent, /parziali/);
+      assert.equal(dialog.children[1].children[5].children.length, 1);
+      dialog.children[1].children[3].children[0].value = url;
+      await dialog.children[1].children[3].children[1].events.click();
       assert.equal(reads, 1); assert.equal(dialog.open, true); assert.equal(selected, 0);
-      assert.equal(dialog.children[6].children.length, 1);
-      dialog.children[6].children[0].children[1].events.click();
+      assert.equal(dialog.children[1].children[5].children.length, 1);
+      dialog.children[1].children[5].children[0].children[1].events.click();
       assert.equal(selected, 1); assert.equal(dialog.open, false);
     }
     assert.equal(globalThis.document.body.children.length, 3);
@@ -503,17 +503,19 @@ test("dialog defers writes until explicit apply and waits for an in-flight read 
   globalThis.document = { createElement: tag => new Node(tag), body: new Node("body") };
   try {
     let writes = 0, closed = 0, release;
+    for(const via of ["footer","header"]){
     const dialog = openAssociationDialog({ albums: [source], links: {}, provider: "tidal",
       search: () => new Promise(resolve => { release = resolve; }), guard() {},
       save() { writes += 1; }, report() {}, closed() { closed += 1; } });
     assert.equal(dialog.attributes["aria-label"], "Associa gli album della raccolta");
-    assert.match(dialog.children[1].textContent, /1 album dell'intera raccolta/);
+    assert.match(dialog.children[1].children[0].textContent, /1 album dell'intera raccolta/);
     const [start, apply, cancel] = dialog.children.at(-1).children;
     const task = start.events.click();
     assert.equal(start.disabled, true); assert.equal(apply.disabled, true);
-    cancel.events.click(); assert.equal(dialog.open, true);
+    if(via==="header")dialog.children[0].children[1].events.click();else cancel.events.click(); assert.equal(dialog.open, true);
     release(page()); await task;
-    assert.equal(dialog.open, false); assert.equal(closed, 1); assert.equal(writes, 0);
+    assert.equal(dialog.open, false); assert.equal(closed, via==="header"?2:1); assert.equal(writes, 0);
+    }
 
     const hidden = { ...source, id: "B".repeat(22), name: "Hidden" };
     const next = openAssociationDialog({ albums: [source, hidden], targetIds: [source.id],
@@ -524,7 +526,7 @@ test("dialog defers writes until explicit apply and waits for an in-flight read 
         assert.equal(plan.albums.length, 2);
         writes += 1;
       }, report() {}, closed() {} });
-    assert.match(next.children[1].textContent, /1 album nei filtri attivi/);
+    assert.match(next.children[1].children[0].textContent, /1 album nei filtri attivi/);
     const [prepare, confirm] = next.children.at(-1).children;
     await prepare.events.click(); assert.equal(writes, 0); assert.equal(confirm.disabled, false);
     confirm.events.click(); confirm.events.click();
