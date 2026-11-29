@@ -268,7 +268,7 @@
 }
 
 @media (max-width: 700px), (max-height: 520px) and (pointer: coarse) {
- :root[data-accord-suite] dialog[open] {
+ :root[data-accord-suite] dialog[open]:not(.suite-confirm,.suite-sheet) {
   box-sizing:border-box; position:fixed; inset:0; margin:auto;
   width:100%; max-width:100%; height:100%; height:100dvh;
   max-height:100%; max-height:100dvh; overflow:auto; border-radius:0;
@@ -288,7 +288,11 @@
 }
 
 /* Shared interaction states — Accord Suite 6.4.20 */
-[data-accord-suite] dialog.suite-confirm{width:min(420px,calc(100vw - 32px));max-width:calc(100vw - 32px);padding:20px;border-radius:var(--radius-dialog)}
+[data-accord-suite] dialog.suite-confirm{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(420px,calc(100vw - 32px));max-width:calc(100vw - 32px);height:fit-content;min-height:0;max-height:calc(100vh - 40px);max-height:calc(100dvh - 40px - env(safe-area-inset-top) - env(safe-area-inset-bottom));padding:20px;border-radius:var(--radius-dialog);overflow:auto}
+[data-accord-suite] dialog.suite-confirm form:not(.suite-confirm-actions){margin:0;gap:0}
+[data-accord-suite] dialog.suite-confirm .dialog-actions{position:static;margin:0;padding:0;border:0}
+[data-accord-suite] dialog.suite-confirm::backdrop{background:#090c10a6}
+@media(max-width:340px){[data-accord-suite] dialog.suite-confirm{padding:16px}}
 [data-accord-suite] .suite-confirm h2{font-size:1.25rem;margin:0 0 12px;font-weight:600}
 [data-accord-suite] .suite-confirm p{white-space:pre-line;margin:0 0 16px}
 [data-accord-suite] .suite-confirm-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -322,3 +326,18 @@
 [data-accord-suite] .suite-album-actions .suite-sheet-body>div{min-width:0}
 [data-accord-suite] .suite-album-actions .suite-sheet-body :is(button,a.full-link){min-height:44px}
 [data-accord-suite] .suite-attribution{font-size:.75rem;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}
+
+/* Settings and tools — shared hierarchy, ordinary and advanced groups. */
+[data-accord-suite] .suite-settings{display:grid;gap:16px;min-width:0}
+[data-accord-suite] .suite-settings-panel{display:grid;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card);padding:16px;margin:0;min-width:0}
+[data-accord-suite] .suite-settings-panel :is(h3,p){margin:0}
+[data-accord-suite] .suite-settings-panel h3{font-size:1rem;font-weight:600}
+[data-accord-suite] .suite-settings-panel>label{margin:0;min-width:0}
+[data-accord-suite] .suite-settings-panel :is(input,select,textarea){font-size:max(16px,1rem)}
+[data-accord-suite] .suite-settings-panel>button{min-height:44px;margin:0}
+[data-accord-suite] .suite-settings-advanced{border:1px solid var(--line);border-radius:var(--radius-card);padding:0 16px;margin:0;background:var(--surface);min-width:0}
+[data-accord-suite] .suite-settings-advanced>summary{min-height:48px}
+[data-accord-suite] .suite-settings-advanced>div{display:grid;gap:12px;padding-bottom:16px;min-width:0}
+[data-accord-suite] .settings-row small{display:block;margin-top:3px;line-height:1.45}
+[data-accord-suite] .suite-settings .dialog-actions{margin:0}
+[data-accord-suite] .suite-settings-advanced :is(button,input,select){max-width:100%}
