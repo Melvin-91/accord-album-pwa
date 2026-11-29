@@ -1854,6 +1854,7 @@ test("command icons distinguish options by action while sharing icons for relate
   for (const [label, expected] of cases) assert.equal(commandIconName(label), expected, label);
   assert.equal(new Set(cases.map(([, icon]) => icon)).size, cases.length,
     "Distinct actions should use distinct icons");
+  assert.equal(commandIconName("Aggiungi CD o vinile non presente nei cataloghi"), commandIconName("Aggiungi album non presente nei servizi"), "Equivalent physical-media actions share the record icon");
   assert.equal(commandIconName("Controlla collegamenti in tutta la raccolta"), "linkCheck");
   assert.equal(commandIconName("Rimuovi collegamento"), "unlink");
   assert.equal(commandIconName("Rimuovi rinvio"), "calendar");
@@ -1966,7 +1967,7 @@ test("offline shell versions include every local module and responsive dialogs k
   const sw = readFileSync(new URL("./sw.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("./collection.css", import.meta.url), "utf8");
   const active = readFileSync(new URL("./collection-app.mjs", import.meta.url), "utf8");
-  for (const file of ["collection-app.mjs?v=67", "collection.css?v=22", "physical-collection.css?v=3"]) {
+  for (const file of ["collection-app.mjs?v=68", "collection.css?v=22", "physical-collection.css?v=3"]) {
     assert.ok(html.includes(file));
     assert.ok(sw.includes(file));
   }

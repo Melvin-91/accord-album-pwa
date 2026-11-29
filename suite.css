@@ -302,3 +302,23 @@
 [data-accord-suite] .sync-state[data-sync-state=error]{color:var(--danger)}
 [data-accord-suite] .suite-update-sr{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 [data-accord-suite] :is(nav.dock,nav.orbit-dock) :is(#update,#app-update-button){min-height:64px;font-size:clamp(11px,3.1vw,.75rem);padding:9px 2px}
+
+/* Shared browsing and editor components — Accord Suite 6.4.21 */
+[data-accord-suite] .suite-form{display:grid;gap:12px;min-width:0}
+[data-accord-suite] .suite-form>label{margin:0;min-width:0}
+[data-accord-suite] .suite-form>button{margin:0;min-height:44px}
+[data-accord-suite] .suite-form :is(input,select,textarea){min-width:0;max-width:100%;font-size:max(16px,1rem)}
+[data-accord-suite] .suite-catalog-results{display:grid;gap:12px;min-width:0}
+[data-accord-suite] .suite-catalog-card{display:grid;gap:10px;padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card);min-width:0}
+[data-accord-suite] .suite-catalog-card :is(h3,p){margin:0;min-width:0}
+[data-accord-suite] .suite-catalog-card h3{font-size:1rem;font-weight:600;line-height:1.35;letter-spacing:-.02em}
+[data-accord-suite] .suite-catalog-card .catalog-line{display:flex;align-items:center;gap:10px;min-width:0}
+[data-accord-suite] .suite-catalog-card .catalog-line>div{min-width:0}
+[data-accord-suite] .suite-catalog-card .catalog-thumb{width:58px;height:58px;object-fit:contain;flex:0 0 58px;border-radius:var(--radius-control)}
+[data-accord-suite] .suite-catalog-card>button{min-height:44px;width:100%;margin:0}
+[data-accord-suite] .suite-album-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:100%}
+[data-accord-suite] .suite-album-actions .dialog-heading h2{min-width:0;overflow-wrap:anywhere}
+[data-accord-suite] .suite-album-actions .suite-sheet-body{gap:12px}
+[data-accord-suite] .suite-album-actions .suite-sheet-body>div{min-width:0}
+[data-accord-suite] .suite-album-actions .suite-sheet-body :is(button,a.full-link){min-height:44px}
+[data-accord-suite] .suite-attribution{font-size:.75rem;color:var(--muted);line-height:1.5;overflow-wrap:anywhere}

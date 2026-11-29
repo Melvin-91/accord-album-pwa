@@ -498,7 +498,7 @@ function albumCard(album, favorite, duration) {
   if (duration) metadata.append(node("span", durationText(duration), {
     class: "album-duration", "aria-label": `Durata: ${durationText(duration)}`,
   }));
-  card.append(artwork, node("h2", album.name), node("p", album.artist), metadata);
+  card.append(artwork, node("h2", album.name, {class:"suite-album-title",title:album.name}), node("p", album.artist), metadata);
   const stateLine = node("div", "", { class: "album-state-line" });
   const currentState = node("span", states[album.status], { class: "album-listening-state" });
   currentState.prepend(stateIcon(album.status));
@@ -706,8 +706,9 @@ function renderResults() {
     if (!albumSearchMatch(metadata, options)) continue;
     const { kind, estimated } = shortReleaseKind(metadata);
     const release = kind ? ` - ${{ single: "Singolo", ep: "EP", short: "Singolo o EP" }[kind]}${estimated ? " (stima)" : ""}` : "";
-    const row = node("article", "", { class: "catalog-result" });
-    row.append(node("h3", album.name), node("p", `${album.artist} - ${album.year || "-"} - ${providerName(album)}${release}`));
+    const row = node("article", "", { class: "catalog-result suite-catalog-card" });
+    const info=node("div"); info.append(node("h3", album.name), node("p", `${album.artist} · ${album.year || "Anno non indicato"} · ${providerName(album)}${release}`, {class:"muted"}));
+    const line=node("div","",{class:"catalog-line"}); line.append(info); row.append(line);
     const compareLabel = node("label", "", { class: "check" }), compare = node("input", "", {
       type: "checkbox", "aria-label": `Confronta edizione: ${album.name} (${album.year || "-"})` });
     compare.addEventListener("change", () => {
@@ -729,7 +730,7 @@ function renderResults() {
       physicalOptions.append(label);
     }
     row.append(physicalOptions);
-    const duplicate = store.duplicate(album), button = node("button", duplicate ? "Gia' presente: confronta" : "Aggiungi", { type: "button" });
+    const duplicate = store.duplicate(album), button = node("button", duplicate ? "Già presente: confronta" : "Aggiungi album", { type: "button", class:"primary-action" });
     button.addEventListener("click", () => run(async () => {
       const formats = { cd: physical.cd.checked, vinyl: physical.vinyl.checked };
       const hasPhysical = formats.cd || formats.vinyl;
@@ -1159,7 +1160,7 @@ $("openAdd").addEventListener("click", async () => {
   await run(async () => {
   const client = await services(); $("catalogService").value = client.provider;
   refreshCatalogSearches();
-  $("catalogStatus").textContent = "Scegli un catalogo e premi Cerca quando hai compilato i campi.";
+  $("catalogStatus").textContent = "Scegli un catalogo, inserisci artista o titolo e premi Cerca album.";
   physicalCollection.showCatalog();
   $("addDialog").showModal();
   $("catalogBody").scrollTop = 0;
