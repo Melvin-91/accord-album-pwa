@@ -181,7 +181,10 @@ test("manual association saves without opening by default and opens only with ex
       const check = dialog.children[2].children[0];
       assert.equal(check.checked, false);
       check.checked = action !== "save";
-      const [confirm, cancel] = dialog.children.at(-1).children;
+      const actions = dialog.children.at(-1).children;
+      const confirm = actions.find(node => node.textContent === "Associa");
+      const cancel = actions.find(node => node.textContent === "Annulla");
+      assert.ok(confirm && cancel); assert.equal(actions[0], cancel);
       if (action === "cancel") cancel.events.click();
       else { confirm.events.click(); if (action !== "failed") confirm.events.click(); }
       assert.deepEqual(calls, action === "open" ? ["save", "open"] : action === "save" ? ["save"] : []);

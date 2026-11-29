@@ -21,7 +21,7 @@ export function openPlaybackServiceDialog({ storage, album, provider, report }) 
   const choices = readLibraryChoices(storage), preferred = libraryChoice(choices, album).preferred;
   const editions = playbackEditions(storage, album).filter(row => row.provider !== provider
     && !manuallyUnavailable(choices, album, row.provider)).sort((a, b) => Number(b.provider === preferred) - Number(a.provider === preferred));
-  const dialog = document.createElement("dialog"); dialog.setAttribute("aria-label", "Scegli dove ascoltare");
+  const dialog = document.createElement("dialog"); dialog.className="suite-confirm"; dialog.setAttribute("aria-label", "Scegli dove ascoltare");
   const heading = document.createElement("h2"); heading.textContent = "Scegli dove ascoltare";
   const notice = document.createElement("p");
   notice.textContent = `${album.artist} · ${album.name}. Nessuna edizione collegata al servizio scelto. `
@@ -226,7 +226,7 @@ export function associationUpdates(plan, albums, links) {
 }
 
 export function openEditionAssociationDialog({ album, edition, provider, save, open, report }) {
-  const dialog = document.createElement("dialog");
+  const dialog = document.createElement("dialog"); dialog.className="suite-confirm";
   dialog.setAttribute("aria-label", "Associa edizione");
   const heading = document.createElement("h2"); heading.textContent = "Associa edizione";
   const notice = document.createElement("p");
@@ -241,7 +241,7 @@ export function openEditionAssociationDialog({ album, edition, provider, save, o
   const actions = document.createElement("div"); actions.className = "dialog-actions";
   const confirm = document.createElement("button"); confirm.type = "button"; confirm.textContent = "Associa";
   const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla";
-  actions.append(confirm, cancel); dialog.append(heading, notice, label, status, actions);
+  cancel.className="secondary";cancel.autofocus=true;confirm.className="primary-action";actions.className="suite-confirm-actions";actions.append(cancel, confirm); dialog.append(heading, notice, label, status, actions);
   document.body.append(dialog);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   cancel.addEventListener("click", () => dialog.close());

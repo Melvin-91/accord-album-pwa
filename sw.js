@@ -1,10 +1,10 @@
-const CACHE = "accord-album-pwa-v6.4.21";
+const CACHE = "accord-album-pwa-v6.4.22";
 const FILES = [
   "./",
   "./index.html",
   "./collection.css?v=22",
   "./physical-collection.css?v=3",
-  "./suite.css?v=12",
+  "./suite.css?v=13",
   "./suite-accessibility.mjs?v=1",
   "./suite-interactions.mjs?v=1",
   "./physical-collection.mjs?v=2",
@@ -12,7 +12,7 @@ const FILES = [
   "./unified-library.mjs?v=1",
   "./core.mjs?v=54",
   "./core.mjs?v=51",
-  "./collection-app.mjs?v=68",
+  "./collection-app.mjs?v=69",
   "./transfer-queue.mjs?v=5",
   "./favorites-sync.mjs?v=1",
   "./suite-switch.mjs?v=3",
@@ -39,7 +39,8 @@ const FILES = [
   "./service-requests.mjs?v=4",
   "./music-app-links.mjs?v=5",
   "./music-app-links.mjs?v=7",
-  "./album-association.mjs?v=15",
+  "./music-app-links.mjs?v=8",
+  "./album-association.mjs?v=16",
   "./music-library-choices.mjs?v=2",
   "./manifest.json?brand=album-1445",
   "./assets/malt_metal.ico",

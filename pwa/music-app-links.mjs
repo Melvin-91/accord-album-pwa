@@ -107,7 +107,7 @@ export function configureMusicAppLink(link, value, { query = "", report = () => 
         if (tab.closed) throw new Error("Scheda TIDAL chiusa: nessun collegamento aperto.");
         tab.location.replace(uri);
       } else if (globalThis.navigator?.userActivation && !globalThis.navigator.userActivation.isActive) {
-        const dialog = document.createElement("dialog");
+        const dialog = document.createElement("dialog"); dialog.className="suite-confirm";
         const caption = document.createElement("p");
         caption.textContent = "Collegamento TIDAL pronto.";
         const open = document.createElement("a");
@@ -116,7 +116,7 @@ export function configureMusicAppLink(link, value, { query = "", report = () => 
         const cancel = document.createElement("button");
         cancel.type = "button"; cancel.textContent = "Annulla";
         cancel.addEventListener("click", () => dialog.close());
-        dialog.append(caption, open, cancel);
+        const actions=document.createElement("div");actions.className="suite-confirm-actions";cancel.className="secondary";cancel.autofocus=true;open.className="primary-action";actions.append(cancel,open);dialog.append(caption,actions);
         dialog.setAttribute("aria-label", "Apri collegamento TIDAL");
         dialog.addEventListener("close", () => dialog.remove());
         document.body.append(dialog);
@@ -145,11 +145,11 @@ export function openAssociatedEditionDialog({ storage = globalThis.localStorage,
     const edition = validEdition(target, album.id) ? album : editionLink(storage, album, target);
     return edition ? [{ provider: target, album: edition }] : [];
   });
-  const dialog = document.createElement("dialog"); dialog.setAttribute("aria-label", "Apri album con un altro servizio");
+  const dialog = document.createElement("dialog"); dialog.className="suite-confirm"; dialog.setAttribute("aria-label", "Apri album con un altro servizio");
   const heading = document.createElement("h2"); heading.textContent = "Apri con…";
   const notice = document.createElement("p");
-  notice.textContent = `${album.artist} · ${album.name}. Usiamo solo edizioni gia' associate; `
-    + "preferenze e associazioni non cambiano. TIDAL puo' verificare la disponibilita' dell'edizione.";
+  notice.textContent = `${album.artist} · ${album.name}. Mostriamo solo le edizioni già collegate; `
+    + "le tue preferenze e i collegamenti non cambiano. TIDAL può verificare la disponibilità dell’edizione.";
   dialog.append(heading, notice);
   for (const row of editions) {
     const link = document.createElement("a");
@@ -168,10 +168,10 @@ export function openAssociatedEditionDialog({ storage = globalThis.localStorage,
   }
   if (!editions.length) {
     const empty = document.createElement("p");
-    empty.textContent = "Non ci sono altre edizioni gia' associate.";
+    empty.textContent = "Non ci sono altre edizioni collegate.";
     dialog.append(empty);
   }
-  const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla";
+  const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla";cancel.className="secondary";cancel.autofocus=true;
   cancel.addEventListener("click", () => dialog.close()); dialog.append(cancel);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   document.body.append(dialog); dialog.showModal();

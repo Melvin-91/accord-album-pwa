@@ -7,8 +7,8 @@ import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
 import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=18";
 import { createCollectionSync } from "./collection-sync.mjs?v=13";
 import { configureMusicAppLink, openAssociatedEditionDialog, selectedMusicEdition, setTidalAlbumLinkResolver,
-  webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=7";
-import { associationUpdates, openAssociationDialog } from "./album-association.mjs?v=15";
+  webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=8";
+import { associationUpdates, openAssociationDialog } from "./album-association.mjs?v=16";
 import { LIBRARY_CHOICES_KEY, readLibraryChoices, changeLibraryChoice, manuallyUnavailable } from "./music-library-choices.mjs?v=2";
 import { openTidalPreview } from "./tidal-preview.mjs?v=1";
 import { albumSearchMatch, shortReleaseKind } from "./music-suggestion-filters.mjs?v=4";
@@ -316,7 +316,7 @@ async function choice(title, content, actions, validate = () => true, signal) {
   form.append(node("h2", title));
   form.append(...content);
   const footer = node("div", "", { class: "dialog-actions" });
-  dialog.classList.toggle("suite-confirm",content.length===1 && content[0]?.tagName==="P" && actions.length<=2);
+  dialog.classList.toggle("suite-confirm",content.length>0 && content.every(el=>el?.tagName==="P") && actions.length<=3);
   footer.classList.toggle("suite-confirm-actions",actions.length===2);
   actions.forEach(([value, text]) => {
     const button = node("button", text, { value, type: "submit", class: value==="cancel"?"secondary":"primary-action" });
@@ -681,11 +681,11 @@ function render() {
   $("qolSelected").textContent=qolSelection.size+" selezionati";
   $("count").textContent = `${filtered.length} album${filtered.length !== total ? ` su ${total}` : ""}`;
   $("empty").hidden = filtered.length > 0;
-  $("empty").textContent = total ? "Nessun album corrisponde ai filtri." : "La raccolta è vuota. Aggiungi un album oppure sincronizza con GitHub.";
+  $("empty").textContent = total ? "Nessun album corrisponde ai filtri." : "La raccolta è vuota. Aggiungi un album oppure sincronizza la raccolta.";
   $("moreAlbums").hidden = filtered.length <= visibleLimit;
   const pending = store.pendingChanges();
   const confirmed = store.state.lastSync ? new Date(store.state.lastSync).toLocaleString("it") : "mai";
-  $("lastSync").textContent = `Ultima conferma GitHub: ${confirmed} · modifiche locali in attesa: ${pending}`;
+  $("lastSync").textContent = `Ultima sincronizzazione confermata: ${confirmed} · modifiche da condividere: ${pending}`;
   suiteSyncState($("headerSyncState"),!navigator.onLine?"offline":sync?.uncertainWrite()?"error":pending?"pending":store.state.lastSync?"ready":"local");
   const verificationRequired = Boolean(sync?.uncertainWrite());
   $("sync").textContent = verificationRequired ? "Verifica" : "Sincron.";
@@ -1290,7 +1290,7 @@ $("openSettings").addEventListener("click", () => run(async () => {
   const client = await services();
   $("owner").value = localStorage.getItem("accord-album-owner") || "";
   $("githubToken").value = "";
-  $("githubToken").placeholder = localStorage.getItem("accord-album-token") ? "Gia' salvato; vuoto non cambia" : "Token di accesso";
+  $("githubToken").placeholder = localStorage.getItem("accord-album-token") ? "Già salvato; lascia vuoto per mantenerlo" : "Codice di accesso GitHub";
   $("settingsService").value = client.provider;
   $("linkTarget").value = localStorage.getItem(MUSIC_LINK_TARGET_KEY) === "web" ? "web" : "app";
   await serviceSettings(); $("settingsDialog").showModal();
@@ -1302,12 +1302,12 @@ function clearCredentialPassword() {
 $("credentialExport")?.addEventListener("click", () => run(async () => {
   const password=$("credentialPassword").value;
   try {
-    if(password!==$("credentialConfirm").value) throw Error("Le passphrase non coincidono.");
+    if(password!==$("credentialConfirm").value) throw Error("Le password non coincidono.");
     const encrypted=await exportCredentials(localStorage,sessionStorage,password);
     if(credentialBackupUrl) URL.revokeObjectURL(credentialBackupUrl);
     credentialBackupUrl=URL.createObjectURL(new Blob([encrypted],{type:"application/json"}));
     const link=$("credentialDownload"); link.href=credentialBackupUrl; link.hidden=false;
-    $("credentialStatus").textContent="Backup pronto. Tocca Scarica backup cifrato e salvalo nell'app File. Conserva la passphrase separatamente.";
+    $("credentialStatus").textContent="Backup pronto. Tocca Scarica backup cifrato e salvalo nell'app File. Conserva la password separatamente.";
   } catch(error) { $("credentialStatus").textContent=error.message; }
   finally { clearCredentialPassword(); }
 }));
@@ -1331,7 +1331,7 @@ $("settingsDialog")?.addEventListener("close", () => {
 $("settingsService").addEventListener("change", () => run(serviceSettings));
 $("copyRedirectUri").addEventListener("click", async () => {
   const field = $("redirectUri");
-  try { await navigator.clipboard.writeText(field.value); $("redirectStatus").textContent = "Redirect URI copiato."; }
+  try { await navigator.clipboard.writeText(field.value); $("redirectStatus").textContent = "Indirizzo di ritorno copiato."; }
   catch { field.focus(); field.select(); $("redirectStatus").textContent = "Copia manualmente l’indirizzo selezionato."; }
 });
 $("checkAlbumLinks").addEventListener("click", () => run(checkCollectionAssociations));
