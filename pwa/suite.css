@@ -341,3 +341,26 @@
 [data-accord-suite] .settings-row small{display:block;margin-top:3px;line-height:1.45}
 [data-accord-suite] .suite-settings .dialog-actions{margin:0}
 [data-accord-suite] .suite-settings-advanced :is(button,input,select){max-width:100%}
+
+/* Lot 4: one backdrop per active confirmation; stable offer header. */
+[data-accord-suite] dialog[data-suite-covered="true"]::backdrop{background:transparent!important;backdrop-filter:none!important}
+[data-accord-suite] .suite-offer-card{min-width:0;display:grid;gap:6px}
+[data-accord-suite] .suite-offer-card .offer-line{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:start;gap:8px}
+[data-accord-suite] .suite-offer-card .offer-line h3{min-width:0;overflow-wrap:anywhere;margin:0}
+[data-accord-suite] .suite-offer-card .offer-total{justify-self:end;text-align:right;min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:normal;font-variant-numeric:tabular-nums;line-height:1.35}
+[data-accord-suite] .suite-offer-card .offer-condition{margin:0;min-width:0;overflow-wrap:anywhere}
+[data-accord-suite] .suite-offer-card .full-link{margin:0;min-height:44px}
+[data-accord-suite] .suite-offer-card p{margin:0}
+
+/* Keep words intact at accessible text sizes; a mosaic uses an icon-only action on small screens. */
+[data-accord-suite] .suite-confirm-actions :is(button,a){overflow-wrap:normal;word-break:normal}
+[data-accord-suite] :is(.simple-heading,#heading){text-align:left}
+@media(max-width:700px){
+ [data-accord-suite] #albumList[data-view=mosaic] .album-options>summary{font-size:0;justify-content:center;gap:0;padding:6px;min-height:44px}
+ [data-accord-suite] #albumList[data-view=mosaic] .album-options>summary .command-icon{width:20px;height:20px;margin:0}
+ [data-accord-suite] #albumList[data-view=mosaic] .album-options>summary::after{display:none}
+}
+@media(max-width:360px){
+ :root[data-accord-suite][data-text-scale=larger] .suite-confirm-actions{grid-template-columns:1fr}
+ :root[data-accord-suite][data-text-scale=larger] .suite-support-row .suite-view-picker{grid-template-columns:1fr}
+}

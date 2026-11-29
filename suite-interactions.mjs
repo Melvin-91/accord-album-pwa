@@ -17,6 +17,15 @@ export function suiteSyncState(element,state){
  element.setAttribute("role","status");
  element.setAttribute("aria-live","polite");
 }
+// Each modal owns one layer of dimming. Keep underlying dialogs open and restore their backdrop on close.
+const coveredDialogs=new WeakMap();
+function showSuiteModal(dialog,doc){
+ const parents=[...doc.querySelectorAll("dialog[open]")].filter(d=>d!==dialog);
+ for(const parent of parents){coveredDialogs.set(parent,(coveredDialogs.get(parent)||0)+1);parent.dataset.suiteCovered="true"}
+ const restore=()=>{for(const parent of parents){const count=(coveredDialogs.get(parent)||1)-1;if(count>0)coveredDialogs.set(parent,count);else{coveredDialogs.delete(parent);delete parent.dataset.suiteCovered}}};
+ dialog.addEventListener("close",restore,{once:true});
+ try{dialog.showModal()}catch(error){dialog.removeEventListener("close",restore);restore();throw error}
+}
 export function suiteConfirm(message,{title="Conferma operazione",accept="Conferma",cancel="Annulla",document:doc=document}={}){
  return new Promise(resolve=>{
   const dialog=doc.createElement("dialog");dialog.className="suite-confirm";
@@ -24,11 +33,11 @@ export function suiteConfirm(message,{title="Conferma operazione",accept="Confer
   const body=doc.createElement("p");body.textContent=message;
   const footer=doc.createElement("form");footer.method="dialog";footer.className="suite-confirm-actions";
   for(const [value,label] of [["cancel",cancel],["accept",accept]]){
-   const b=doc.createElement("button");b.type="submit";b.value=value;b.textContent=label;b.className=value==="cancel"?"secondary":"primary-action";if(value==="cancel")b.autofocus=true;footer.append(b);
+   const b=doc.createElement("button");b.type="submit";b.value=value;b.textContent=label;b.className=value==="cancel"?"secondary":"primary-action";b.dataset.commandIcon=value==="cancel"?"close":"check";if(value==="cancel")b.autofocus=true;footer.append(b);
   }
   dialog.append(heading,body,footer);doc.body.append(dialog);dialog.returnValue="cancel";
   dialog.addEventListener("close",()=>{const accepted=dialog.returnValue==="accept";dialog.remove();resolve(accepted)},{once:true});
-  try{dialog.showModal()}catch{dialog.remove();resolve(false)}
+  try{showSuiteModal(dialog,doc)}catch{dialog.remove();resolve(false)}
  });
 }
 export function installSuiteUpdate({button,notice=button,script,scope,activation,busy=()=>false,validate=()=>{},feedback=()=>{},runtime=window,timeout=15000}){
@@ -46,9 +55,9 @@ export function installSuiteUpdate({button,notice=button,script,scope,activation
   const title=doc.createElement("h2");title.textContent=state==="working"?"Aggiornamento in corso":state==="error"?"Aggiornamento non completato":"Aggiorna app";
   const body=doc.createElement("p");suiteFeedback(body,text,state==="error"?"error":state==="working"?"working":"info");
   const footer=doc.createElement("div");footer.className="suite-confirm-actions";
-  const add=(name,label,fn,secondary=false)=>{const b=doc.createElement("button");b.type="button";b.dataset.updateAction=name;b.textContent=label;b.className=secondary?"secondary":"primary-action";b.onclick=fn;footer.append(b);};
+  const add=(name,label,fn,secondary=false)=>{const b=doc.createElement("button");b.type="button";b.dataset.updateAction=name;b.dataset.commandIcon=name==="cancel"?"clock":state==="error"?"retry":"sync";b.textContent=label;b.className=secondary?"secondary":"primary-action";b.onclick=fn;footer.append(b);};
   if(state!=="working"){add("cancel","Più tardi",()=>dialog.close(),true);add("apply",state==="error"?"Riprova":"Aggiorna ora",apply);}
-  dialog.append(title,body,footer);if(!dialog.open)dialog.showModal();
+  dialog.append(title,body,footer);if(!dialog.open)showSuiteModal(dialog,doc);
  };
  function restart(){cleanup();try{runtime.sessionStorage.setItem("accord-suite:update-restarted","1")}catch{}runtime.location.reload()}
  const fail=message=>{cleanup();button.disabled=false;display("error",message);};
