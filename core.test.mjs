@@ -1895,7 +1895,9 @@ test("installable shell links resolve locally and are present in the offline cac
   assert.ok(manifestPath, "The document must link its install manifest");
   assert.ok(appPath, "The document must load its application module");
   assert.ok(workerFiles, "The service worker must declare its offline shell");
-  assert.match(app, /navigator\.serviceWorker\.register\(["']\.\/sw\.js["'], \{ updateViaCache: "none" \}\)/);
+  assert.match(app, /installSuiteUpdate\(\{button:\$\("update"\),script:"\.\/sw\.js",activation:"accord-activate-update"/);
+  const interactions = readFileSync(new URL("./suite-interactions.mjs", import.meta.url), "utf8");
+  assert.match(interactions, /sw\.register\(script,\{.*updateViaCache:"none"\}/);
 
   const normalizePath = (path) => path.replace(/^\.\//, "");
   const cachedPaths = new Set([...workerFiles.matchAll(/"([^"]+)"/g)].map((match) => normalizePath(match[1])));
@@ -1964,7 +1966,7 @@ test("offline shell versions include every local module and responsive dialogs k
   const sw = readFileSync(new URL("./sw.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("./collection.css", import.meta.url), "utf8");
   const active = readFileSync(new URL("./collection-app.mjs", import.meta.url), "utf8");
-  for (const file of ["collection-app.mjs?v=66", "collection.css?v=22", "physical-collection.css?v=3"]) {
+  for (const file of ["collection-app.mjs?v=67", "collection.css?v=22", "physical-collection.css?v=3"]) {
     assert.ok(html.includes(file));
     assert.ok(sw.includes(file));
   }
@@ -1972,7 +1974,7 @@ test("offline shell versions include every local module and responsive dialogs k
     "music-app-links.mjs?v=7", "album-association.mjs?v=15", "music-library-choices.mjs?v=2",
     "collection-services.mjs?v=22", "music-suggestion-filters.mjs?v=4",
     "command-icons.mjs?v=6", "ui.mjs?v=25", "tidal-preview.mjs?v=1", "collection-qol.mjs?v=6",
-    "physical-collection-ui.mjs?v=3"]) {
+    "physical-collection-ui.mjs?v=4"]) {
     assert.ok(active.includes(file));
     assert.ok(sw.includes(file));
   }
