@@ -27,6 +27,9 @@ const paths = {
   trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
   copy: "M8 8h12v13H8zM16 8V3H4v13h4",
   check: "m5 12 4 4L19 6",
+  chart: "M3 3v18h18M6 15l5-5 4 4 5-8",
+  shop: "M3 9l2-5h14l2 5M3 9v2a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0V9M5 14v7h14v-7M10 21v-5h4v5",
+  coverage: "M3 20h18M5 16v-4m5 4V8m5 8V4m5 12V2",
   eyeOff: "M3 3l18 18M10 10a3 3 0 0 0 4 4M6 6C3 8 2 12 2 12s4 7 10 7c2 0 4-1 5-2M10 5c1 0 2 0 2 0 6 0 10 7 10 7s-1 2-3 4",
   undo: "M9 4 3 10l6 6M3 10h11a6 6 0 0 1 0 12",
   bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
@@ -97,6 +100,9 @@ export function commandIconName(label) {
     [/^disattiva$/, "bellOff"],
     [/^registra prezzo/, "edit"],
     [/^mostra rilevazioni/, "read"],
+    [/^storico prezzi|^storico automatico/, "chart"],
+    [/^altri negozi e marketplace|^elenco negozi monitorati|^disponibilita generale/, "shop"],
+    [/^copertura delle ricerche/, "coverage"],
     [/annulla|chiudi/, "close"],
     [/cerca|ricerca|trova/, "search"],
     [/voto/, "star"],
@@ -145,8 +151,8 @@ export function commandIconElement(name, document) {
 export function decorateCommandIcons(root) {
   const document = root.ownerDocument || root;
   const controls = [];
-  if (root.matches?.("button, summary, .card-actions a, .comparison-card a")) controls.push(root);
-  controls.push(...root.querySelectorAll("button, summary, .card-actions a, .comparison-card a"));
+  if (root.matches?.("button, summary, .card-actions a, .comparison-card a, .suite-tool-list a, a.suite-section-link")) controls.push(root);
+  controls.push(...root.querySelectorAll("button, summary, .card-actions a, .comparison-card a, .suite-tool-list a, a.suite-section-link"));
   for (const control of controls) {
     const name = control.dataset.commandIcon || commandIconName(control.getAttribute("aria-label") || control.textContent);
     const old = control.querySelector(":scope > .command-icon");
@@ -164,7 +170,7 @@ export function installCommandIcons(root) {
     for (const mutation of mutations) {
       const target = mutation.target.nodeType === 1 ? mutation.target : mutation.target.parentElement;
       if (target?.closest(".command-icon")) continue;
-      const control = target?.closest("button, summary, .card-actions a, .comparison-card a");
+      const control = target?.closest("button, summary, .card-actions a, .comparison-card a, .suite-tool-list a, a.suite-section-link");
       if (control) pending.add(control);
       for (const node of mutation.addedNodes) if (node.nodeType === 1 && !node.matches(".command-icon")) pending.add(node);
     }
