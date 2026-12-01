@@ -105,6 +105,7 @@ function trustedCoverUrl(value) {
   } catch { return false; }
 }
 function report(message, error = false) {
+  delete $("feedback").dataset.updateWait;
   suiteFeedback($("feedback"),message,error?"error":"info");
   if ($("qolActionsDialog").open) {
     const feedback = $("actionFeedback");
@@ -302,7 +303,7 @@ async function run(action) {
   busy = true; disable();
   try { await action(); }
   catch (error) { report(error.message, true); }
-  finally { busy = false; render(); disable(); for(const p of document.querySelectorAll("[data-suite-support]"))p.refreshSupport?.(); }
+  finally { busy = false; render(); disable(); clearUpdateWait(); for(const p of document.querySelectorAll("[data-suite-support]"))p.refreshSupport?.(); }
 }
 function mutate(action) {
   if (busy || !store) { report("Raccolta occupata. Riprova tra poco.", true); return false; }
@@ -1476,7 +1477,7 @@ async function refreshSuite(){
    if(await sync.favoriteSyncNeeded()){suiteSyncState($("headerSyncState"),"working");const ok=await safePhysicalSync([],()=>{},true);if(!ok){suiteSyncState($("headerSyncState"),"pending");report("Preferiti salvati sul dispositivo. La condivisione è in attesa; se necessario usa Sincronizza.")}}
   }
  }catch{suiteSyncState($("headerSyncState"),"error");report("Sincronizzazione non disponibile. Le modifiche locali restano salvate.",true)}
- finally{suiteSyncBusy=false;for(const p of document.querySelectorAll("[data-suite-support]"))p.refreshSupport?.();if(suiteRefreshQueued&&!busy&&!document.hidden&&!document.querySelector("dialog[open]"))setTimeout(()=>void refreshSuite(),500)}
+ finally{suiteSyncBusy=false;clearUpdateWait();for(const p of document.querySelectorAll("[data-suite-support]"))p.refreshSupport?.();if(suiteRefreshQueued&&!busy&&!document.hidden&&!document.querySelector("dialog[open]"))setTimeout(()=>void refreshSuite(),500)}
 }
 async function chooseSupportAlbum(support, previous = null) {
   const {artist, title} = support;
@@ -1617,8 +1618,11 @@ async function refreshInbox() {
 void refreshInbox();void refreshSuite();
 const resumeSuite=()=>{if(!document.hidden&&navigator.onLine){void refreshInbox();void refreshSuite()}};
 const resumeFavorites=()=>{lastFavoriteCheck=0;resumeSuite()};
-document.addEventListener("visibilitychange",resumeFavorites);window.addEventListener("pageshow",resumeFavorites);window.addEventListener("focus",resumeFavorites);window.addEventListener("online",resumeFavorites);
-document.addEventListener("close",()=>{setTimeout(resumeSuite,0)},true);
+document.addEventListener("visibilitychange",resumeFavorites);
+// The initial document already started its refresh. A restored document needs a fresh read.
+window.addEventListener("pageshow",event=>{if(event.persisted)resumeFavorites()});
+window.addEventListener("focus",resumeFavorites);window.addEventListener("online",resumeFavorites);
+document.addEventListener("close",()=>{clearUpdateWait();setTimeout(resumeSuite,0)},true);
 setInterval(resumeSuite,20000);
 function receiveScout(){if(busy||!store)return;const intent=importIntent(location.hash);if(!intent)return;window.history.replaceState(null,"",location.pathname+location.search);void run(async()=>{if(await chooseSupportAlbum(intent))await performSync()})}
 window.addEventListener("hashchange",receiveScout);
@@ -1630,6 +1634,20 @@ if (callback.searchParams.has("code") || callback.searchParams.has("error")) {
     finally { history.replaceState(null, "", `${location.pathname}${location.hash}`); }
   });
 }
-installSuiteUpdate({button:$("update"),script:"./sw.js",activation:"accord-activate-update",busy:()=>busy||suiteSyncBusy||!!document.querySelector("dialog[open]:not(.suite-update-dialog)"),validate:()=>store.assertCurrent(),feedback:(message,state)=>{report(message,state==="error");suiteFeedback($("feedback"),message,state)}});
+function updateBlocked(){
+ return busy || suiteSyncBusy || Boolean(document.querySelector("dialog[open]:not(.suite-update-dialog)"));
+}
+function clearUpdateWait(){
+ const feedback=$("feedback");
+ if(feedback.dataset.updateWait==="true" && !updateBlocked()){
+  delete feedback.dataset.updateWait;
+  suiteFeedback(feedback,"");
+ }
+}
+installSuiteUpdate({button:$("update"),script:"./sw.js",activation:"accord-activate-update",busy:updateBlocked,validate:()=>store.assertCurrent(),feedback:(message,state)=>{
+ report(message,state==="error");
+ suiteFeedback($("feedback"),message,state);
+ if(state==="info" && updateBlocked())$("feedback").dataset.updateWait="true";
+}});
 
 installSuiteSwitch("https://music-wishlist-monitor.henryfelber.workers.dev/", message => report(message));
