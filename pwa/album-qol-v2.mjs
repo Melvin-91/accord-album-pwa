@@ -17,10 +17,23 @@ export function scoutIdentity(artist,title){return [artist,title].map(v=>String(
 export function scoutSnapshot(data){
  if(data?.format!=="music-wishlist-personal-backup"||data.version!==1||!Array.isArray(data.wishlist)||!Array.isArray(data.purchases)||data.wishlist.length>1000||data.purchases.length>10000)throw Error("Backup Scout non valido.");
  const rows=data.wishlist.map(r=>{if(typeof r.artist!=="string"||typeof r.album!=="string"||!r.artist.trim()||!r.album.trim()||!["CD","Vinyl"].includes(r.format))throw Error("Supporto non valido");return {artist:r.artist.slice(0,200),album:r.album.slice(0,200),format:r.format,priority:r.priority==="paused"?"paused":"active"}});
- const purchases=data.purchases.filter(r=>Number.isFinite(r.purchase_total)&&r.purchase_total>0);
+ const purchases=data.purchases.filter(r=>Number.isFinite(r.purchase_total)&&r.purchase_total>=0);
  return {rows,purchases:data.purchases.length,known:purchases.length,spend:purchases.reduce((sum,r)=>sum+Math.round(r.purchase_total*100),0)/100,imported_at:new Date().toISOString()};
 }
 
+export function savePersonalCover(covers,key,cover,storage){
+ if(!validPersonalCover(cover))throw Error("Immagine non leggibile.");
+ const next={...covers,[key]:cover},raw=JSON.stringify(next);
+ if(raw.length>1200000)throw Error("Archivio copertine personali pieno.");
+ try{storage.setItem("accord-qol:personal-art",raw)}catch{throw Error("Impossibile salvare la copertina personale. Riprova.")}
+ return next;
+}
+export function removePersonalCover(covers,key,storage){
+ const next={...covers};
+ delete next[key];
+ storage.setItem("accord-qol:personal-art",JSON.stringify(next));
+ return next;
+}
 export function validPersonalCover(value){return typeof value==="string"&&value.length<=50000&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value)}
 export async function makePersonalCover(file){
  if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>10000000)throw Error("Scegli JPEG, PNG o WebP fino a 10 MB.");

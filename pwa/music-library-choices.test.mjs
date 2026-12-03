@@ -73,7 +73,7 @@ test("bulk association skips unavailable albums without issuing a catalogue read
 });
 
 class Node {
-  constructor(tag = "") { this.tag = tag; this.children = []; this.events = {}; this.value = ""; }
+  constructor(tag = "") { this.tag = tag; this.children = []; this.events = {}; this.value = ""; this.style = {}; }
   setAttribute() {}
   removeAttribute(name) { delete this[name]; }
   append(...nodes) { this.children.push(...nodes); }

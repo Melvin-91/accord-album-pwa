@@ -9,6 +9,68 @@ function valid(row) {
   return typeof row?.id === "string" && /^[a-f0-9-]{36}$/.test(row.id) &&
     [row.artist,row.album].every(s => typeof s === "string" && s.trim() && s.length <= 200 && !/[\u0000-\u001f]/.test(s)) && ["CD","Vinyl"].includes(row.format);
 }
+// Wishlist identity follows Scout Python NFKC + Unicode 15.1 full casefold + word tokens.
+ // Keep original punctuation for names containing no word characters (e.g. !!!).
+const WISH_FOLD={"µ":"μ","ß":"ss","ŉ":"ʼn","ſ":"s","ǰ":"ǰ","ͅ":"ι","ΐ":"ΐ","ΰ":"ΰ","ς":"σ","ϐ":"β","ϑ":"θ","ϕ":"φ","ϖ":"π","ϰ":"κ","ϱ":"ρ","ϵ":"ε","և":"եւ","ᲀ":"в","ᲁ":"д","ᲂ":"о","ᲃ":"с","ᲄ":"т","ᲅ":"т","ᲆ":"ъ","ᲇ":"ѣ","ᲈ":"ꙋ","ẖ":"ẖ","ẗ":"ẗ","ẘ":"ẘ","ẙ":"ẙ","ẚ":"aʾ","ẛ":"ṡ","ẞ":"ss","ὐ":"ὐ","ὒ":"ὒ","ὔ":"ὔ","ὖ":"ὖ","ᾀ":"ἀι","ᾁ":"ἁι","ᾂ":"ἂι","ᾃ":"ἃι","ᾄ":"ἄι","ᾅ":"ἅι","ᾆ":"ἆι","ᾇ":"ἇι","ᾈ":"ἀι","ᾉ":"ἁι","ᾊ":"ἂι","ᾋ":"ἃι","ᾌ":"ἄι","ᾍ":"ἅι","ᾎ":"ἆι","ᾏ":"ἇι","ᾐ":"ἠι","ᾑ":"ἡι","ᾒ":"ἢι","ᾓ":"ἣι","ᾔ":"ἤι","ᾕ":"ἥι","ᾖ":"ἦι","ᾗ":"ἧι","ᾘ":"ἠι","ᾙ":"ἡι","ᾚ":"ἢι","ᾛ":"ἣι","ᾜ":"ἤι","ᾝ":"ἥι","ᾞ":"ἦι","ᾟ":"ἧι","ᾠ":"ὠι","ᾡ":"ὡι","ᾢ":"ὢι","ᾣ":"ὣι","ᾤ":"ὤι","ᾥ":"ὥι","ᾦ":"ὦι","ᾧ":"ὧι","ᾨ":"ὠι","ᾩ":"ὡι","ᾪ":"ὢι","ᾫ":"ὣι","ᾬ":"ὤι","ᾭ":"ὥι","ᾮ":"ὦι","ᾯ":"ὧι","ᾲ":"ὰι","ᾳ":"αι","ᾴ":"άι","ᾶ":"ᾶ","ᾷ":"ᾶι","ᾼ":"αι","ι":"ι","ῂ":"ὴι","ῃ":"ηι","ῄ":"ήι","ῆ":"ῆ","ῇ":"ῆι","ῌ":"ηι","ῒ":"ῒ","ΐ":"ΐ","ῖ":"ῖ","ῗ":"ῗ","ῢ":"ῢ","ΰ":"ΰ","ῤ":"ῤ","ῦ":"ῦ","ῧ":"ῧ","ῲ":"ὼι","ῳ":"ωι","ῴ":"ώι","ῶ":"ῶ","ῷ":"ῶι","ῼ":"ωι","ﬀ":"ff","ﬁ":"fi","ﬂ":"fl","ﬃ":"ffi","ﬄ":"ffl","ﬅ":"st","ﬆ":"st","ﬓ":"մն","ﬔ":"մե","ﬕ":"մի","ﬖ":"վն","ﬗ":"մխ"};
+export function wishText(value){
+ const normalized=String(value??"").normalize("NFKC");
+ const folded=Array.from(normalized,c=>{
+  const cp=c.codePointAt(0);
+  if(cp>=0x13a0&&cp<=0x13f5)return c;
+  if(cp>=0x13f8&&cp<=0x13fd)return String.fromCodePoint(cp-8);
+  if(cp>=0xab70&&cp<=0xabbf)return String.fromCodePoint(cp-0x97d0);
+  return WISH_FOLD[c]??c.toLowerCase();
+ }).join("");
+ const trimPython=s=>s.replace(/^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/gu,"");
+ return folded.replace(/[^\p{L}\p{N}_]+/gu," ").trim()||"\u0000"+trimPython(folded);
+}
+export function wishIdentity(row){return JSON.stringify([row.artist,row.album,row.format].map(wishText))}
+// Additive v1 mailbox extension: decisions survive receipt pruning.
+export function wishHeads(box){
+ const rows=box.wish_heads===undefined?[]:box.wish_heads;
+ if(!Array.isArray(rows)||rows.length>10000||!rows.every(r=>valid(r)&&typeof r.wanted==="boolean")||new Set(rows.map(wishIdentity)).size!==rows.length)throw Error("Registro desideri non valido.");
+ return rows;
+}
+function wishBase(row){
+ const b=row.wish_base;
+ if(b===undefined)return {album:[],scout:[],observed:null};
+ if(!b||!["album","scout"].every(k=>Array.isArray(b[k])&&b[k].length<=16&&b[k].every(id=>typeof id==="string"&&/^[a-f0-9-]{36}$/.test(id)))||!(b.observed===null||typeof b.observed==="boolean"))throw Error("Revisione desideri non valida.");
+ return b;
+}
+export function wishObservation(artist,album,format,snapshot){
+ const key=wishIdentity({artist,album,format}),same=r=>wishIdentity(r)===key;
+ const ids=rows=>[...new Set((rows||[]).filter(same).map(r=>r.id))].slice(-16);
+ const pending=ids(snapshot?.pending);
+ return {album:[...new Set([...ids(snapshot?.albumHeads),...pending])].slice(-16),scout:[...new Set([...ids(snapshot?.scoutHeads),...pending])].slice(-16),observed:snapshot?!!snapshot.rows.some(same):null};
+}
+export function reconcileWishHead(box,row){
+ const heads=wishHeads(box),key=wishIdentity(row),stored=heads.find(r=>wishIdentity(r)===key),prior=stored||box.sent.find(r=>wishIdentity(r)===key&&typeof r.wanted==="boolean");
+ const base=wishBase(row);
+ if(stored?.id===row.id)return "already";
+ if(prior?.id!==row.id&&row.wanted&&prior?.wanted===false&&!base.album.includes(prior.id))return "conflict";
+ box.wish_heads=[...heads.filter(r=>wishIdentity(r)!==key),{id:row.id,artist:row.artist,album:row.album,format:row.format,wanted:row.wanted}];
+ if(box.wish_heads.length>10000)throw Error("Registro desideri pieno.");
+ return "accepted";
+}
+// Keep legacy desired decisions before any receipt pruning, including the
+// manual physical-transfer path. Never silently forward a stale legacy add.
+export function adoptLegacyWishRows(box,received){
+ const ack=new Set(received);
+ for(const old of box.sent.filter(x=>typeof x.wanted==="boolean")){
+  const prior=wishHeads(box).find(r=>wishIdentity(r)===wishIdentity(old));
+  if(prior?.id===old.id)continue;
+  const decision=reconcileWishHead(box,old);
+  if(decision==="conflict"){
+   box.wish_heads=wishHeads(box).map(r=>r.id===prior.id?{...r,rejected:old.id}:r);
+   box.sent=box.sent.filter(x=>x.id!==old.id);
+   if(!ack.has(prior.id)&&!box.sent.some(r=>r.id===prior.id)){
+    const {id,artist,album,format,wanted}=prior;
+    box.sent.push({id,artist,album,format,wanted});
+   }
+  }
+ }
+ box.sent=box.sent.filter(x=>!ack.has(x.id));
+}
 async function request(repo, suffix, options = {}) {
   const token = localStorage.getItem("accord-album-token");
   if (!token || localStorage.getItem("accord-album-owner")?.toLowerCase() !== owner.toLowerCase())
@@ -17,27 +79,30 @@ async function request(repo, suffix, options = {}) {
     ...options, redirect:"error", cache:"no-store", headers:{Authorization:"Bearer " + token, Accept:"application/vnd.github+json","Content-Type":"application/json"}
   });
 }
-async function read(repo) {
+async function read(repo, ref="main") {
   const meta = await request(repo,"");
   if (!meta.ok || (await meta.json()).private !== true) throw Error("Verifica che il token di Album possa leggere il repository privato " + repo + ".");
-  const res = await request(repo,"/contents/" + filename + "?ref=main");
+  const res = await request(repo,"/contents/" + filename + "?ref="+encodeURIComponent(ref));
   if (res.status === 404 && repo === own) return {box:empty()};
   if (!res.ok) throw Error("Coda " + repo + " non disponibile (HTTP " + res.status + ").");
   const file = await res.json();
   const bytes = Uint8Array.from(atob(file.content), c => c.charCodeAt(0));
   const box = JSON.parse(new TextDecoder().decode(bytes));
   if (box.version !== 1 || !Array.isArray(box.sent) || !box.sent.every(valid) || !Array.isArray(box.received)) throw Error("Formato della coda non riconosciuto.");
-  return {box,sha:file.sha};
+  wishHeads(box);return {box,sha:file.sha};
 }
-async function update(change) {
+async function update(change, canWrite = () => true) {
   for (let attempt = 0; attempt < 4; attempt++) {
+    if (!canWrite()) return false;
     const {box,sha} = await read(own);
-    if (!change(box)) return;
+    if (!canWrite()) return false;
+    if (!change(box)) return true;
     const raw = new TextEncoder().encode(JSON.stringify(box));
     if (raw.length > 650000) throw Error("Archivio trasferimenti pieno.");
     const content = btoa(Array.from(raw, b => String.fromCharCode(b)).join(""));
+    if (!canWrite()) return false;
     const res = await request(own,"/contents/" + filename,{method:"PUT",body:JSON.stringify({message:"Aggiorna trasferimenti Accord",branch:"main",content,sha})});
-    if (res.ok) return;
+    if (res.ok) return true;
     if (res.status !== 409 && !(res.status === 422 && !sha)) throw Error("Salvataggio coda non riuscito (HTTP " + res.status + "). Verifica la scrittura su accord-music-data.");
   }
   throw Error("Coda modificata contemporaneamente. Riprova.");
@@ -47,10 +112,10 @@ export async function sendTransfer(artist,album,format) {
   if (!valid(row)) throw Error("Artista, titolo o formato non validi.");
   const {box:remote} = await read(peer);
   await update(box => {
-    box.sent = box.sent.filter(x => !remote.received.includes(x.id));
-    if (box.sent.some(x => identity(x) === identity(row))) return false;
-    box.sent.push(row);
-    return true;
+    const before=JSON.stringify(box);
+    adoptLegacyWishRows(box,remote.received);
+    if (!box.sent.some(x => typeof x.wanted!=="boolean" && identity(x) === identity(row))) box.sent.push(row);
+    return JSON.stringify(box)!==before;
   });
 }
 export async function pendingTransfers() {
@@ -68,37 +133,79 @@ export async function acknowledgeTransfers(rows) {
 }
 
 const OUTBOX="accord-suite:desired-outbox";
-function outbox(){const rows=JSON.parse(localStorage.getItem(OUTBOX)||"[]");if(!Array.isArray(rows)||!rows.every(row=>valid(row)&&typeof row.wanted==="boolean"))throw Error("Coda locale desideri non valida.");return rows}
+function outbox(){const rows=JSON.parse(localStorage.getItem(OUTBOX)||"[]");if(!Array.isArray(rows)||!rows.every(row=>valid(row)&&typeof row.wanted==="boolean")||new Set(rows.map(wishIdentity)).size!==rows.length)throw Error("Coda locale desideri non valida o ambigua.");return rows}
 export function localWishIntents(){return outbox()}
-export function queueWishIntent(artist,album,format,wanted){
+// One origin, including standalone PWA tabs. Lock only local mutations;
+ // a separate non-waiting flush lock serializes network writers across tabs.
+export function withWishLock(name,task,{ifAvailable=false,locks=globalThis.navigator?.locks}={}){
+ if(!locks){
+  if(typeof window!=="undefined")throw Error("Sincronizzazione non disponibile in questo browser. Le modifiche in attesa restano salvate.");
+  return Promise.resolve().then(task); // non-browser unit tests; not a browser fallback
+ }
+ return locks.request("accord-suite:"+name,{mode:"exclusive",...(ifAvailable?{ifAvailable:true}:{})},lock=>lock?task():false);
+}
+export async function queueWishIntent(artist,album,format,wanted,validate=()=>{},observation){
  const row={id:crypto.randomUUID(),artist,album,format,wanted};if(!valid(row)||typeof wanted!=="boolean")throw Error("Supporto non valido.");
- const rows=outbox().filter(x=>identity(x)!==identity(row));rows.push(row);localStorage.setItem(OUTBOX,JSON.stringify(rows));return row;
+ return withWishLock("wish-outbox",()=>{
+  validate();const all=outbox(),old=all.find(x=>wishIdentity(x)===wishIdentity(row));
+  if(observation!==undefined){
+   const b=wishBase({wish_base:observation});
+   const prior=old&&!old.conflict?[old.id]:[];
+   row.wish_base={album:[...new Set([...b.album,...prior])].slice(-16),scout:[...new Set([...b.scout,...prior])].slice(-16),observed:b.observed};
+  }
+  const rows=all.filter(x=>wishIdentity(x)!==wishIdentity(row));rows.push(row);localStorage.setItem(OUTBOX,JSON.stringify(rows));return row;
+ });
 }
 let flushing=false;
-export async function flushWishIntents(){
- if(flushing)return;flushing=true;
- try{
-  const rows=outbox();if(!rows.length)return;
+export async function flushWishIntents(canStart = () => true){
+ if(flushing||!canStart())return false;flushing=true;
+ try{return await withWishLock("wish-flush",async()=>{
+  if(!canStart())return false;
+  const rows=outbox().filter(r=>!r.conflict);if(!rows.length)return true;
+  const token=localStorage.getItem("accord-album-token"),ownerAtStart=localStorage.getItem("accord-album-owner");
+  const sameConnection=()=>localStorage.getItem("accord-album-token")===token&&localStorage.getItem("accord-album-owner")===ownerAtStart;
+  const canWrite=()=>sameConnection()&&canStart();
   const {box:remote}=await read(peer);
-  await update(box=>{
-   box.sent=box.sent.filter(x=>!remote.received.includes(x.id));
-   for(const row of rows){
+  let sent=new Set(),conflicts=new Set();
+  const completed=await update(box=>{
+   const live=new Set(outbox().map(x=>x.id));
+   const current=rows.filter(x=>live.has(x.id));
+   sent=new Set(current.map(x=>x.id));conflicts=new Set();
+   if(!current.length)return false;
+   const before=JSON.stringify(box);
+   adoptLegacyWishRows(box,remote.received);
+   for(const row of current){
     if(remote.received.includes(row.id)||box.sent.some(x=>x.id===row.id))continue;
-    box.sent=box.sent.filter(x=>identity(x)!==identity(row));
+    const decision=reconcileWishHead(box,row);
+    if(decision==="conflict"){conflicts.add(row.id);continue;}
+    if(decision==="already")continue;
+    box.sent=box.sent.filter(x=>wishIdentity(x)!==wishIdentity(row)||typeof x.wanted!=="boolean");
     box.sent.push(row);
    }
+   return JSON.stringify(box)!==before;
+  },canWrite);
+  if(!completed||!sameConnection())return false;
+  // A committed write must be reconciled even if the UI became busy while it was in flight.
+  // Remove only confirmed snapshot IDs, never a newer choice queued during the request.
+  return withWishLock("wish-outbox",()=>{
+   if(!sameConnection())return false;
+   localStorage.setItem(OUTBOX,JSON.stringify(outbox().flatMap(x=>conflicts.has(x.id)?[{...x,conflict:true}]:sent.has(x.id)?[]:[x])));
    return true;
   });
-  const sent=new Set(rows.map(x=>x.id));localStorage.setItem(OUTBOX,JSON.stringify(outbox().filter(x=>!sent.has(x.id))));
- }finally{flushing=false}
+ },{ifAvailable:true})}finally{flushing=false}
 }
 export async function readScoutWishlist(){
- const [local,remote]=await Promise.all([read(own),read(peer)]);
- const response=await request(peer,"/contents/wishlist.json?ref=main");
+ // Pin both Scout files to the same commit, rather than combining two revisions.
+ const revisionResponse=await request(peer,"/git/ref/heads/main");
+ if(!revisionResponse.ok)throw Error("Revisione Scout non disponibile.");
+ const ref=(await revisionResponse.json()).object?.sha;
+ if(typeof ref!=="string"||!/^[a-f0-9]{40}$/.test(ref))throw Error("Revisione Scout non valida.");
+ const [local,remote]=await Promise.all([read(own),read(peer,ref)]);
+ const response=await request(peer,"/contents/wishlist.json?ref="+ref);
  if(!response.ok)throw Error("Wishlist Scout non raggiungibile (HTTP "+response.status+").");
  const file=await response.json(),rows=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(file.content),c=>c.charCodeAt(0))));
  if(!Array.isArray(rows)||rows.length>1000||!rows.every(x=>typeof x.artist==="string"&&typeof x.album==="string"&&["CD","Vinyl"].includes(x.format)))throw Error("Wishlist Scout non valida.");
- return {rows,pending:local.box.sent.filter(x=>!remote.box.received.includes(x.id)&&typeof x.wanted==="boolean"),checkedAt:Date.now()};
+ return {rows,pending:local.box.sent.filter(x=>!remote.box.received.includes(x.id)&&typeof x.wanted==="boolean"),albumHeads:wishHeads(local.box),scoutHeads:wishHeads(remote.box),checkedAt:Date.now()};
 }
 
 

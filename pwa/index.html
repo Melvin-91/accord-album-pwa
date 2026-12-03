@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#15191e">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com https://resources.tidal.com https://static.qobuz.com; connect-src 'self' https://api.github.com https://api.spotify.com https://accounts.spotify.com https://openapi.tidal.com https://auth.tidal.com https://www.qobuz.com; frame-src https://embed.tidal.com; object-src 'none'; base-uri 'none'; form-action 'self'">
-  <title>Accord Album v6.5.2 · La mia raccolta</title>
+  <title>Accord Album v6.5.3 · La mia raccolta</title>
   <meta name="application-name" content="Accord Album"><meta name="apple-mobile-web-app-title" content="Accord Album">
   <link rel="apple-touch-icon" sizes="180x180" href="../assets/accord-180.png?brand=album-1445">
   <link rel="icon" href="../assets/accord-192.png?brand=album-1445">
@@ -19,33 +19,33 @@
   <header class="topbar">
     <div class="brand">
       <img src="../assets/accord-180.png?brand=album-1445" width="48" height="48" alt="" aria-hidden="true">
-      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.5.2</span></div>
+      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.5.3</span></div>
     </div>
-    <div class="suite-header-actions"><span id="headerSyncState" class="sync-state">Solo sul dispositivo</span><a class="suite-companion" data-suite-companion href="https://music-wishlist-monitor.henryfelber.workers.dev/" aria-label="Apri Accord Scout"><svg class="command-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 7h13m-4-4 4 4-4 4M17 17H4m4-4-4 4 4 4"/></svg><span>Scout</span></a></div>
+    <div class="suite-header-actions"><span id="headerSyncState" class="sync-state">Sul dispositivo</span><a class="suite-companion" data-suite-companion href="https://music-wishlist-monitor.henryfelber.workers.dev/" aria-label="Apri Accord Scout"><svg class="command-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 7h13m-4-4 4 4-4 4M17 17H4m4-4-4 4 4 4"/></svg><span>Scout</span></a></div>
   </header>
   <main id="collection" aria-labelledby="collectionTitle">
-    <p id="feedback" role="status" aria-live="polite"></p>
     <div class="collection-toolbar collection-compact-heading"><h2 id="collectionTitle" tabindex="-1">Raccolta</h2><p id="count" class="muted" aria-live="polite"></p></div>
     <button id="pendingTransfersNotice" class="secondary" type="button" hidden></button>
     <div id="filters" class="suite-browse-controls">
-      <label class="search"><span class="collection-visually-hidden">Cerca nella raccolta</span><input id="search" type="search" placeholder="Cerca titolo o artista" autocomplete="off"></label>
+      <label class="search"><span class="collection-visually-hidden">Cerca titolo o artista</span><input id="search" type="search" aria-label="Cerca titolo o artista" placeholder="Cerca titolo o artista" autocomplete="off"></label>
       <button id="openCollectionFilters" type="button" class="secondary suite-icon-control" aria-label="Filtri" data-command-icon="filter"><span id="collectionFilterCount" class="suite-filter-count" hidden></span></button>
       <button id="openCollectionTools" type="button" class="secondary suite-icon-control" aria-label="Strumenti" data-command-icon="controls"></button>
     </div>
-    <div id="qolChips" class="qol-chips suite-active-filters" aria-label="Filtri attivi"></div>
+    <div id="qolChips" class="qol-chips suite-active-filters" role="group" aria-label="Filtri attivi"></div>
+    <p id="feedback" role="status" aria-live="polite" class="feedback"></p>
 
     <div id="qolBulk" hidden class="qol-toolbar"><span id="qolSelected"></span><label>Stato<select id="qolBulkState"><option value="queued">Da ascoltare</option><option value="listening">In ascolto</option><option value="liked">Mi piace</option><option value="neutral">Neutro</option><option value="disliked">Non mi piace</option></select></label><button id="qolApply" type="button">Applica stato</button><label>Genere da aggiungere<input id="qolGenre" maxlength="80"></label><button id="qolGenreApply" type="button" class="secondary">Aggiungi genere</button><button id="qolCD" type="button" class="secondary">Segna CD posseduti</button><button id="qolVinyl" type="button" class="secondary">Segna vinili posseduti</button><button id="qolClear" type="button" class="secondary">Annulla selezione</button></div>
     <button id="returnToFilters" type="button" class="secondary" hidden>Torna ai risultati precedenti</button>
-    <p id="empty"></p>
+    <p id="empty" class="empty-state" role="status" aria-live="polite"></p>
     <div id="albumList"></div>
-    <button id="moreAlbums" type="button" class="secondary" hidden>Mostra altri album</button>
+    <button id="moreAlbums" type="button" class="secondary" hidden>Mostra altri risultati</button>
   </main>
-  <nav id="collectionDock" class="orbit-dock" aria-label="Navigazione musicale">
+  <nav id="collectionDock" class="orbit-dock" aria-label="Navigazione principale">
     <button id="collectionHome" type="button" data-command-icon="album" aria-current="page">Raccolta</button>
-    <button id="openAdd" type="button" data-command-icon="plus" aria-label="Aggiungi album">Aggiungi</button>
+    <button id="openAdd" type="button" aria-haspopup="dialog" aria-controls="addDialog" data-command-icon="plus" aria-label="Aggiungi album">Aggiungi</button>
     <button id="sync" type="button" data-command-icon="sync" aria-label="Sincronizza" title="Sincronizza">Sincron.</button>
     <small id="syncSummary" class="collection-visually-hidden" aria-live="polite"></small>
-    <button id="openSettings" type="button" data-command-icon="settings" aria-label="Impostazioni">Impost.</button>
+    <button id="openSettings" type="button" aria-haspopup="dialog" aria-controls="settingsDialog" data-command-icon="settings" aria-label="Impostazioni">Impost.</button>
     <button id="update" type="button" aria-label="Aggiorna PWA" data-command-icon="download" hidden>Aggiorna</button>
   </nav>
   <dialog id="collectionFilters" class="suite-sheet" aria-labelledby="collectionFiltersTitle">
@@ -58,7 +58,7 @@
           </select></label>
           <label>Genere<select id="genreFilter"><option value="">Tutti i generi</option>
             <option value="none">Senza genere</option></select></label>
-          <label>Supporto<select id="formatFilter"><option value="">Tutti i supporti</option>
+          <label>Supporto<select id="formatFilter" aria-label="Supporto"><option value="">Tutti i supporti</option>
             <option value="cd">CD</option><option value="vinyl">Vinile</option>
             <option value="both">CD e Vinile</option><option value="none">Nessun supporto</option></select></label>
           <label class="check"><input id="favoritesFilter" type="checkbox">Solo preferiti</label>
@@ -72,7 +72,7 @@
       <div class="collection-visually-hidden"><label>Vista<select id="qolView"><option value="grid">Griglia</option><option value="list">Lista compatta</option><option value="mosaic">Mosaico</option></select></label></div>
       <div class="suite-view-picker" role="group" aria-label="Vista raccolta"><button type="button" class="secondary" data-collection-view="grid">Griglia</button><button type="button" class="secondary" data-collection-view="list">Lista</button><button type="button" class="secondary" data-collection-view="mosaic">Mosaico</button></div>
       <label>Ordina<select id="qolSort"><option value="artist">Artista</option><option value="title">Titolo</option><option value="year">Anno</option><option value="rating">Voto</option><option value="duration">Durata</option><option value="position">Ordine nella raccolta</option><option value="added">Data aggiunta locale (se nota)</option></select></label>
-      <button id="qolReverse" type="button" class="secondary" aria-pressed="false">Inverti ordine</button>
+      <button id="qolReverse" type="button" class="secondary" aria-pressed="false" data-command-icon="sort">Inverti ordine</button>
       <p class="suite-section-label">GESTIONE RACCOLTA</p>
       <div class="suite-tool-list">
         <details class="filter-disclosure"><summary>Viste salvate</summary><label>Vista salvata<select id="qolSaved"></select></label><div class="dialog-actions"><button id="qolSave" type="button" class="secondary">Salva vista</button><button id="qolLoad" type="button" class="secondary">Applica</button><button id="qolDelete" type="button" class="secondary">Elimina vista</button></div></details>
@@ -84,13 +84,13 @@
       </div>
     </div>
   </dialog>
-  <dialog id="addDialog" aria-labelledby="addTitle">
-    <div class="dialog-heading"><h2 id="addTitle">Aggiungi album</h2><button type="button" data-close="addDialog" aria-label="Chiudi aggiunta album" data-command-icon="close"></button></div>
-    <div id="catalogBody" role="region" aria-label="Ricerca e risultati album" tabindex="0">
+  <dialog id="addDialog" class="suite-panel" aria-labelledby="addTitle">
+    <div class="dialog-heading"><h2 id="addTitle">Aggiungi album</h2><button type="button" data-close="addDialog" aria-label="Chiudi" data-command-icon="close"></button></div>
+    <div id="catalogBody" class="suite-panel-body" role="region" aria-label="Ricerca e risultati album" tabindex="0">
       <button id="openPhysicalTools" class="secondary" type="button" data-command-icon="record">Aggiungi CD o vinile non presente nei cataloghi</button>
       <form id="catalogForm" class="suite-form">
         <label>Catalogo<select id="catalogService"><option value="spotify">Spotify</option><option value="tidal">TIDAL</option><option value="qobuz">Qobuz</option></select></label>
-        <div class="catalog-criteria" aria-describedby="catalogSearchHelp">
+        <div class="catalog-criteria suite-catalog-criteria" aria-describedby="catalogSearchHelp">
           <label>Artista<input id="catalogArtist" type="search" maxlength="100" autocomplete="off"></label>
           <label>Titolo album<input id="catalogTitle" type="search" maxlength="100" autocomplete="off"></label>
           <label class="catalog-reference">Link album o codice<input id="catalogReference" type="text" inputmode="url" maxlength="100" autocomplete="off"></label>
@@ -107,10 +107,10 @@
           <label class="check"><input id="catalogSingle" type="checkbox">Singoli</label>
           <label class="check"><input id="catalogEp" type="checkbox">EP</label>
         </fieldset>
-        <button type="submit">Cerca album</button>
+        <button type="submit" class="primary-action">Cerca album</button>
         <button id="cancelCatalogSearch" type="button" class="secondary" hidden>Annulla ricerca</button>
       </form>
-      <p id="catalogStatus" role="status"></p>
+      <p id="catalogStatus" class="muted suite-catalog-feedback" role="status" aria-live="polite"></p>
       <button id="compareCatalogEditions" type="button" class="secondary" hidden>Confronta edizioni selezionate</button>
       <div id="catalogResults" class="suite-catalog-results"></div>
     </div>
@@ -126,7 +126,7 @@
       <details class="filter-disclosure suite-settings-advanced"><summary>Configura accesso alla raccolta</summary><div><form id="githubForm" class="suite-form">
         <label>Account GitHub<input id="owner" maxlength="39" autocomplete="off" required></label>
         <label>Codice di accesso GitHub<input id="githubToken" type="password" autocomplete="off"></label>
-        <button type="submit">Salva</button>
+        <button type="submit" class="primary-action">Salva</button>
       </form></div></details>
       <p class="muted">L’accesso resta su questo dispositivo. I preferiti si aggiornano automaticamente quando sei online; usa Sincronizza per condividere le altre modifiche o risolvere eventuali conflitti.</p>
     </section>

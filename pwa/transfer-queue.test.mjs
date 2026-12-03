@@ -36,7 +36,7 @@ test("offline wish intent is persistent and last explicit choice replaces previo
  const {queueWishIntent,localWishIntents}=await import("./transfer-queue.mjs");
  const storage=new Map();Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)}});
  t.after(()=>delete globalThis.localStorage);
- queueWishIntent("Artist","Album","CD",true);queueWishIntent("Artist","Album","Vinyl",true);queueWishIntent("Artist","Album","CD",false);
+ await queueWishIntent("Artist","Album","CD",true);await queueWishIntent("Artist","Album","Vinyl",true);await queueWishIntent("Artist","Album","CD",false);
  assert.equal(localWishIntents().length,2);assert.equal(localWishIntents().find(x=>x.format==="CD").wanted,false);assert.equal(localWishIntents().find(x=>x.format==="Vinyl").wanted,true);
 });
 
@@ -109,4 +109,117 @@ test("cancellation referencing a different album, format, or missing claim canno
   const current=apply([both],[row],first.records);
   assert.deepEqual(current.physical,[both]);assert.equal(current.confirmed.length,0);
  }
+});
+
+// Synthetic mailbox only: no real account, no network.
+test("wish flush defers before PUT, resumes and never discards a newer choice",async t=>{
+ const {queueWishIntent,localWishIntents,flushWishIntents}=await import("./transfer-queue.mjs");
+ const storage=new Map([["accord-album-owner","Melvin-91"],["accord-album-token","fixture"]]);
+ Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)}});
+ t.after(()=>delete globalThis.localStorage);
+ let allow=true,phase="peer-block",own={version:1,sent:[],received:[]},writes=0,revision=0;
+ const remote={version:1,sent:[],received:[]};
+ t.mock.method(globalThis,"fetch",async(url,opts)=>{
+  const peer=url.includes("/music-wishlist-monitor");
+  if(!url.includes("/contents/"))return Response.json({private:true});
+  if(opts.method==="PUT"){
+   assert.equal(peer,false);writes++;
+   if(phase==="conflict"){phase="own-block";return new Response(null,{status:409})}
+   own=JSON.parse(Buffer.from(JSON.parse(opts.body).content,"base64").toString());revision++;
+   if(phase==="during-put"){await queueWishIntent("Artist","Album","CD",false);allow=false}
+   return Response.json({});
+  }
+  if(peer&&phase==="peer-block")allow=false;
+  if(!peer&&phase==="own-block")allow=false;
+  if(peer&&phase==="replace"){phase="idle";await queueWishIntent("Artist","Album","CD",false)}
+  return Response.json({sha:String(revision),content:Buffer.from(JSON.stringify(peer?remote:own)).toString("base64")});
+ });
+ const guard=()=>allow;
+ await queueWishIntent("Artist","Album","CD",true);await queueWishIntent("Artist","Album","Vinyl",true);
+ assert.equal(await flushWishIntents(guard),false);assert.equal(writes,0);assert.equal(localWishIntents().length,2);
+ allow=true;phase="own-block";assert.equal(await flushWishIntents(guard),false);assert.equal(writes,0);assert.equal(localWishIntents().length,2);
+ allow=true;phase="conflict";assert.equal(await flushWishIntents(guard),false);assert.equal(writes,1);assert.equal(localWishIntents().length,2);
+ allow=true;phase="replace";assert.equal(await flushWishIntents(guard),true);assert.equal(own.sent.length,1);assert.equal(own.sent[0].format,"Vinyl");assert.equal(localWishIntents().length,1);assert.equal(localWishIntents()[0].wanted,false);
+ phase="during-put";assert.equal(await flushWishIntents(guard),true);assert.equal(localWishIntents().length,1);assert.equal(localWishIntents()[0].wanted,false);
+ allow=true;phase="idle";assert.equal(await flushWishIntents(guard),true);assert.equal(localWishIntents().length,0);assert.equal(own.sent.length,2);
+ assert.equal(own.sent.find(x=>x.format==="CD").wanted,false);assert.equal(own.sent.find(x=>x.format==="Vinyl").wanted,true);
+});
+
+test("Web Locks serialize outbox mutations separately from the non-waiting network flush",async()=>{
+ const {withWishLock}=await import("./transfer-queue.mjs");
+ const held=new Set(),pending=new Map();
+ const locks={async request(name,options,callback){
+  if(held.has(name)&&options.ifAvailable)return callback(null);
+  while(held.has(name))await new Promise(resolve=>{const waiters=pending.get(name)||[];waiters.push(resolve);pending.set(name,waiters)});
+  held.add(name);try{return await callback({name})}finally{held.delete(name);for(const resolve of pending.get(name)||[])resolve();pending.delete(name)}
+ }};
+ let release;const trace=[];
+ const first=withWishLock("wish-flush",async()=>{trace.push("first");await new Promise(r=>release=r);trace.push("complete")},{locks});
+ assert.equal(await withWishLock("wish-flush",()=>assert.fail("parallel PUT"),{locks,ifAvailable:true}),false);
+ await withWishLock("wish-outbox",()=>trace.push("local choice"),{locks});
+ let unlock;const local=withWishLock("wish-outbox",async()=>{trace.push("local 1");await new Promise(r=>unlock=r)},{locks});
+ const second=withWishLock("wish-outbox",()=>trace.push("local 2"),{locks});
+ assert.deepEqual(trace,["first","local choice","local 1"]);unlock();await Promise.all([local,second]);release();await first;
+ assert.deepEqual(trace,["first","local choice","local 1","local 2","complete"]);
+});
+
+test("causal wishlist heads retain removal after receipt and distinguish formats",async()=>{
+ const {reconcileWishHead,wishObservation}=await import("./transfer-queue.mjs");
+ const record={artist:"Fixture",album:"Record",format:"CD"},id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+ const box={version:1,sent:[],received:[]};
+ const add={...record,id:id(1),wanted:true},remove={...record,id:id(2),wanted:false};
+ assert.equal(reconcileWishHead(box,add),"accepted");
+ assert.equal(reconcileWishHead(box,remove),"accepted");
+ box.sent=[];box.received=[remove.id];
+ assert.equal(reconcileWishHead(box,{...add,id:id(3)}),"conflict");
+ assert.equal(reconcileWishHead(box,{...add,id:id(4),format:"Vinyl"}),"accepted");
+ const observation=wishObservation(record.artist,record.album,record.format,{rows:[],albumHeads:box.wish_heads,scoutHeads:[]});
+ assert.deepEqual(observation.album,[remove.id]);
+ assert.equal(reconcileWishHead(box,{...add,id:id(5),wish_base:observation}),"accepted");
+ assert.equal(box.wish_heads.length,2);
+});
+
+test("observation includes a removal already visible as pending and no other format",async()=>{
+ const {wishObservation}=await import("./transfer-queue.mjs");
+ const row={artist:"Fixture",album:"Record",format:"CD",id:"11111111-1111-4111-8111-111111111111",wanted:false};
+ const result=wishObservation(row.artist,row.album,row.format,{rows:[row],pending:[row,{...row,format:"Vinyl",id:"22222222-2222-4222-8222-222222222222"}]});
+ assert.deepEqual(result,{album:[row.id],scout:[row.id],observed:true});
+});
+
+test("adopting an old received removal persists its head before pruning",async()=>{
+ const {reconcileWishHead}=await import("./transfer-queue.mjs");
+ const row={artist:"Fixture",album:"Record",format:"CD",id:"11111111-1111-4111-8111-111111111111",wanted:false};
+ const box={version:1,sent:[row],received:[]};
+ assert.equal(reconcileWishHead(box,row),"accepted");
+ box.sent=[];
+ assert.deepEqual(box.wish_heads,[row]);
+ assert.equal(reconcileWishHead(box,{...row,id:"22222222-2222-4222-8222-222222222222",wanted:true}),"conflict");
+});
+
+test("wishlist Unicode identity follows Scout casefold, tokens and punctuation fallback",async()=>{
+ const {wishIdentity,wishText,reconcileWishHead}=await import("./transfer-queue.mjs");
+ for(const [a,b] of [["Straße","STRASSE"],["Σίσυφος","ΣΊΣΥΦΟΣ"],["ＡＢＣ","abc"],["Cafe\u0301","Café"],["Ꭰ","ꭰ"],["ﬃ","ffi"],["Rock—Metal","rock metal"]])assert.equal(wishText(a),wishText(b));
+ assert.notEqual(wishText("!!!"),wishText("???"));assert.notEqual(wishText("A_B"),wishText("A B"));
+ const row={artist:"Straße",album:"ＣＤ",format:"CD",id:"11111111-1111-4111-8111-111111111111",wanted:false};
+ const box={version:1,sent:[],received:[]};assert.equal(reconcileWishHead(box,row),"accepted");
+ assert.equal(reconcileWishHead(box,{...row,artist:"STRASSE",album:"CD",id:"22222222-2222-4222-8222-222222222222",wanted:true}),"conflict");
+ assert.notEqual(wishIdentity(row),wishIdentity({...row,format:"Vinyl"}));
+});
+
+test("legacy stale add cannot replace an unacknowledged removal during pruning",async()=>{
+ const {adoptLegacyWishRows}=await import("./transfer-queue.mjs");
+ const removal={artist:"Straße",album:"Record",format:"CD",id:"11111111-1111-4111-8111-111111111111",wanted:false};
+ const stale={...removal,artist:"STRASSE",id:"22222222-2222-4222-8222-222222222222",wanted:true};
+ const manual={artist:"Straße",album:"Record",format:"CD",id:"33333333-3333-4333-8333-333333333333"};
+ const box={version:1,sent:[stale,manual],received:[],wish_heads:[removal]};
+ adoptLegacyWishRows(box,[]);
+ assert.deepEqual(box.sent,[manual,removal]);
+ assert.equal(box.wish_heads[0].rejected,stale.id);
+ adoptLegacyWishRows(box,[removal.id]);
+ assert.deepEqual(box.sent,[manual]);assert.equal(box.wish_heads[0].wanted,false);
+});
+test("punctuation fallback matches Python whitespace semantics",async()=>{
+ const {wishText}=await import("./transfer-queue.mjs");
+ assert.equal(wishText("\u0085!!!\u0085"),wishText("!!!"));
+ assert.notEqual(wishText("\ufeff!!!"),wishText("!!!"));
 });

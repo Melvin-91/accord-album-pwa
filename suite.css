@@ -132,6 +132,10 @@
 [data-accord-suite] :is(#suiteActionsBody,#qolActionsBody) label{overflow-wrap:anywhere}
 [data-accord-suite] :is(#suiteActionsDialog,#qolActionsDialog){overscroll-behavior:contain}
 [data-accord-suite] .suite-table-scroll{max-width:100%;overflow:auto;overscroll-behavior-inline:contain}
+:root[data-accord-suite] .suite-comparison-table{font-size:.875rem;table-layout:auto;border-collapse:collapse;width:100%;line-height:1.5}
+:root[data-accord-suite] .suite-comparison-table :is(th,td){min-width:125px;padding:8px 10px;border:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}
+:root[data-accord-suite] label.suite-comparison-choice{display:flex;align-items:center;gap:12px;min-height:44px;margin:4px 0}
+:root[data-accord-suite] .suite-comparison-choice input[type=checkbox]{position:static;width:24px!important;height:24px!important;min-width:24px;flex:0 0 24px;margin:0!important;accent-color:var(--accent)}
 [data-accord-suite] #feedback:empty{display:none}
 [data-accord-suite] :is(button,a,summary,input,select,textarea):focus-visible{outline:2px solid var(--focus);outline-offset:3px}
 @media(max-width:400px){
@@ -186,12 +190,12 @@
 [data-accord-suite][data-scout-home=true] .suite-heading #intro{margin:0;text-align:right;font-size:.75rem}
 [data-accord-suite] .scout-home-search{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;margin-bottom:8px}
 [data-accord-suite] .scout-home-search .simple-search{width:100%;min-width:0;margin:0;min-height:44px;font-size:.875rem}
-[data-accord-suite] #scoutHomeFilters{margin:0;padding:0;min-width:0;background:transparent;border:0}
-[data-accord-suite] #scoutHomeFilters>summary{justify-content:center;gap:6px;min-height:44px;padding:8px 10px;font-size:.8125rem;background:var(--raised);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius-control)}
-[data-accord-suite] #scoutHomeFilters>summary::after{content:none}
-[data-accord-suite] #scoutHomeFilters>summary .command-icon{margin:0}
-[data-accord-suite] .scout-home-search:has(#scoutHomeFilters[open]){grid-template-columns:minmax(0,1fr)}
-[data-accord-suite] #scoutHomeFilters[open]>summary{justify-content:flex-start}
+[data-accord-suite] details#scoutHomeFilters{margin:0;padding:0;min-width:0;background:transparent;border:0}
+[data-accord-suite] details#scoutHomeFilters>summary{justify-content:center;gap:6px;min-height:44px;padding:8px 10px;font-size:.8125rem;background:var(--raised);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius-control)}
+[data-accord-suite] details#scoutHomeFilters>summary::after{content:none}
+[data-accord-suite] details#scoutHomeFilters>summary .command-icon{margin:0}
+[data-accord-suite] .scout-home-search:has(details#scoutHomeFilters[open]){grid-template-columns:minmax(0,1fr)}
+[data-accord-suite] details#scoutHomeFilters[open]>summary{justify-content:flex-start}
 [data-accord-suite] .scout-filter-panel{display:grid;gap:8px;padding:12px;margin-top:8px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card);min-width:0}
 [data-accord-suite] .scout-filter-panel p{margin:0}
 [data-accord-suite] .scout-filter-panel #scoutTransferInbox{margin:0}
@@ -206,7 +210,7 @@
 
 /* Shared compact controls and native bottom sheets. */
 [data-accord-suite] :is(#filters,.scout-home-search).suite-browse-controls{display:grid;grid-template-columns:minmax(0,1fr) 44px 44px;gap:8px;align-items:center;margin-bottom:12px}
-[data-accord-suite] .suite-browse-controls :is(input,.simple-search){min-width:0;width:100%;margin:0;min-height:44px;font-size:.875rem}
+[data-accord-suite] .suite-browse-controls :is(input,.simple-search){display:block;min-width:0;width:100%;margin:0;min-height:44px;font-size:.875rem}
 [data-accord-suite] .suite-browse-controls .suite-icon-control{position:relative;display:grid;place-items:center;width:44px;min-width:44px;height:44px;padding:0;margin:0;border:1px solid var(--line);border-radius:var(--radius-control);background:var(--raised);color:var(--ink)}
 [data-accord-suite] .suite-icon-control .command-icon{width:20px;height:20px;margin:0}
 [data-accord-suite] .suite-filter-count{position:absolute;right:2px;top:2px;background:var(--accent);color:var(--on-accent);border-radius:99px;min-width:16px;padding:1px 3px;font-size:10px;line-height:14px;font-weight:700}
@@ -312,14 +316,16 @@
 [data-accord-suite] .suite-form>label{margin:0;min-width:0}
 [data-accord-suite] .suite-form>button{margin:0;min-height:44px}
 [data-accord-suite] .suite-form :is(input,select,textarea){min-width:0;max-width:100%;font-size:max(16px,1rem)}
+[data-accord-suite] .suite-catalog-feedback{margin:0}
 [data-accord-suite] .suite-catalog-results{display:grid;gap:12px;min-width:0}
 [data-accord-suite] .suite-catalog-card{display:grid;gap:10px;padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card);min-width:0}
 [data-accord-suite] .suite-catalog-card :is(h3,p){margin:0;min-width:0}
 [data-accord-suite] .suite-catalog-card h3{font-size:1rem;font-weight:600;line-height:1.35;letter-spacing:-.02em}
 [data-accord-suite] .suite-catalog-card .catalog-line{display:flex;align-items:center;gap:10px;min-width:0}
-[data-accord-suite] .suite-catalog-card .catalog-line>div{min-width:0}
+[data-accord-suite] .suite-catalog-card .catalog-line>div{min-width:0;flex:1}
 [data-accord-suite] .suite-catalog-card .catalog-thumb{width:58px;height:58px;object-fit:contain;flex:0 0 58px;border-radius:var(--radius-control)}
 [data-accord-suite] .suite-catalog-card>button{min-height:44px;width:100%;margin:0}
+:root[data-accord-suite] .suite-catalog-card>button.primary-action{min-height:44px;padding:10px 12px;font-size:.875rem;line-height:1.4}
 [data-accord-suite] .suite-album-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:100%}
 [data-accord-suite] .suite-album-actions .dialog-heading h2{min-width:0;overflow-wrap:anywhere}
 [data-accord-suite] .suite-album-actions .suite-sheet-body{gap:12px}
@@ -336,7 +342,8 @@
 [data-accord-suite] .suite-settings-panel :is(input,select,textarea){font-size:max(16px,1rem)}
 [data-accord-suite] .suite-settings-panel>button{min-height:44px;margin:0}
 [data-accord-suite] .suite-settings-advanced{border:1px solid var(--line);border-radius:var(--radius-card);padding:0 16px;margin:0;background:var(--surface);min-width:0}
-[data-accord-suite] .suite-settings-advanced>summary{min-height:48px}
+[data-accord-suite] .suite-settings-advanced>summary{min-height:48px;justify-content:space-between;padding:8px 0}
+[data-accord-suite] .suite-settings-advanced>summary:hover{color:var(--accent-hover)}
 [data-accord-suite] .suite-settings-advanced>div{display:grid;gap:12px;padding-bottom:16px;min-width:0}
 [data-accord-suite] .settings-row small{display:block;margin-top:3px;line-height:1.45}
 [data-accord-suite] .suite-settings .dialog-actions{margin:0}
@@ -427,3 +434,51 @@
 [data-accord-suite] .suite-panel .suite-settings-panel>button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:8px 12px;font-size:.8125rem;line-height:1.4;white-space:normal}
 [data-accord-suite] .suite-panel-body.suite-settings>p,[data-accord-suite] .suite-panel-body.suite-settings>h3{margin:0}
 [data-accord-suite] .suite-panel .settings-list{min-height:max-content}
+
+/* P0 — explicit shared geometry overrides app-specific legacy defaults.
+   Keep native links and buttons equivalent at every text scale/density. */
+:root[data-accord-suite] :is(nav.orbit-dock,nav.dock){font-size:1rem;line-height:1.5;grid-template-columns:none!important}
+:root[data-accord-suite][data-density] :is(nav.orbit-dock,nav.dock) :is(a,button){min-height:64px;max-width:100%;padding:9px 2px}
+[data-accord-suite] :is(nav.dock,nav.orbit-dock) :is(#update,#app-update-button){flex:1 1 0!important;width:0!important;min-width:0}
+:root[data-accord-suite] dialog.suite-sheet .dialog-heading button{width:44px;min-width:44px;min-height:44px;padding:8px;font-size:1rem;line-height:1.4}
+:root[data-accord-suite] dialog.suite-panel{overflow-wrap:anywhere}
+
+/* P0 — match actual equivalent browsing, settings and editor controls. */
+:root[data-accord-suite] #feedback{margin:12px 0}
+:root[data-accord-suite][data-density] .suite-active-filters button{flex:0 1 auto;width:auto;min-height:var(--touch);padding:5px 10px;margin:0;font-size:.75rem}
+[data-accord-suite] .suite-sheet-body>button{margin:0}
+[data-accord-suite] :is(.suite-sheet-body,.suite-panel .suite-settings-panel,.suite-form) :is(select,input:not([type=checkbox],[type=radio],[type=hidden]),textarea){display:block}
+[data-accord-suite] .suite-form{overflow-wrap:anywhere}
+[data-accord-suite] .suite-form label{min-width:0}
+[data-accord-suite] .suite-transfer-refresh{display:block;width:100%;margin:0}
+:root[data-accord-suite] dialog.suite-sheet{overflow-wrap:anywhere}
+[data-accord-suite] .suite-album-menu-group>button{margin:0}
+[data-accord-suite] .suite-album-actions .qol-art-controls{min-width:0;padding:10px 0;display:grid;gap:6px}
+[data-accord-suite] .suite-album-actions .qol-art-controls :is(input[type=file],button){display:block;width:100%;margin:0;max-width:100%}
+[data-accord-suite] .suite-header-actions{width:6.5rem}
+[data-accord-suite] a.suite-companion{width:100%}
+
+/* P0 — compact density must not shrink equivalent action targets. */
+:root[data-accord-suite][data-density] :is(.suite-sheet-footer,.suite-confirm-actions,.suite-form)>button{min-height:44px}
+[data-accord-suite] .suite-catalog-criteria{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+
+/* P0-CLOSE-002 — one icon-only close control across sheets, panels and legacy dialogs. */
+:root[data-accord-suite] dialog :is(.dialog-heading,.dialog-top) button[aria-label="Chiudi"][data-command-icon="close"]{display:grid;place-items:center;flex-shrink:0;width:44px;min-width:44px;min-height:44px;padding:8px;margin:0;font-size:1rem;line-height:1.4;font-weight:400;background:var(--raised);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius-control)}
+:root[data-accord-suite] dialog :is(.dialog-heading,.dialog-top) button[aria-label="Chiudi"][data-command-icon="close"]:hover:not(:disabled){background:var(--raised);border-color:var(--muted)}
+:root[data-accord-suite] dialog :is(.dialog-heading,.dialog-top) button[aria-label="Chiudi"][data-command-icon="close"] .command-icon{margin:0}
+
+/* P0 — the focused close control has the same visible affordance in both apps. */
+:root[data-accord-suite] dialog :is(.dialog-heading,.dialog-top) button[aria-label="Chiudi"][data-command-icon="close"]:focus{outline:2px solid var(--focus);outline-offset:3px}
+@media(forced-colors:active){:root[data-accord-suite] dialog :is(.dialog-heading,.dialog-top) button[aria-label="Chiudi"][data-command-icon="close"]:focus{outline-color:Highlight}}
+[data-accord-suite] .suite-transfer-details{margin:0}
+[data-accord-suite] .suite-transfer-details>p{overflow-wrap:anywhere}
+
+/* P0-ACTIONS-003: one compact album-management launcher, independent of card layout. */
+:root[data-accord-suite] :is(.album-options>summary[data-control="options"],.more-menu>button[data-command-icon="controls"]){display:grid;place-items:center;box-sizing:border-box;flex-shrink:0;width:44px;min-width:44px;height:44px;min-height:44px;max-width:100%;padding:0;margin:0;border:1px solid var(--line);border-radius:var(--radius-control);color:var(--muted);background:var(--raised);font-size:0;line-height:1.4;font-weight:400;text-align:center;gap:0;cursor:pointer}
+:root[data-accord-suite] :is(.album-options>summary[data-control="options"],.more-menu>button[data-command-icon="controls"]):hover{background:var(--raised);border-color:var(--muted);color:var(--ink)}
+:root[data-accord-suite] :is(.album-options>summary[data-control="options"],.more-menu>button[data-command-icon="controls"]) .command-icon{width:20px;height:20px;margin:0}
+:root[data-accord-suite] .album-options>summary[data-control="options"]::after{display:none}
+/* Match computed cursor and the single icon grid track, not merely the outer box. */
+:root[data-accord-suite] :is(nav.orbit-dock,nav.dock) :is(button:not(:disabled),a[href],a[role="button"]):not([aria-disabled="true"]){cursor:pointer}
+:root[data-accord-suite] :is(nav.orbit-dock,nav.dock) :is(button:disabled,[aria-disabled="true"]){cursor:default}
+:root[data-accord-suite] :is(.album-options>summary[data-control="options"],.more-menu>button[data-command-icon="controls"]){justify-content:center;grid-template-columns:20px;grid-template-rows:1fr}

@@ -172,7 +172,8 @@ export function openAssociatedEditionDialog({ storage = globalThis.localStorage,
     dialog.append(empty);
   }
   const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla";cancel.className="secondary";cancel.autofocus=true;
-  cancel.addEventListener("click", () => dialog.close()); dialog.append(cancel);
+  const actions = document.createElement("div"); actions.className = "suite-confirm-actions"; actions.style.gridTemplateColumns = "1fr";
+  cancel.addEventListener("click", () => dialog.close()); actions.append(cancel); dialog.append(actions);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   document.body.append(dialog); dialog.showModal();
   return dialog;

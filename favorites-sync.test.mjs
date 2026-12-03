@@ -56,3 +56,37 @@ test("invalid or truncated archive fails closed and absent albums cannot be newl
  assert.throws(()=>favoriteDocument([a,a]),/non valido/);
  assert.deepEqual(merge({activeIds:["b"],localIds:["a"],localIntents:[edit("a",true)]}).ids,[]);
 });
+
+test("unapplied remote favorite survives repeated sync and later album recovery",()=>{
+ const remote=row("b",true);
+ const first=merge({activeIds:["a"],remoteRecords:[remote]});
+ assert.deepEqual(first.ids,[]);assert.deepEqual(first.records,[remote]);
+ assert.equal(favoritePending({favoriteBase:first.records,preferences:{favoriteIds:first.ids},albums:[{id:"a"}]}),false);
+ const second=merge({activeIds:["a"],previousActiveIds:["a"],localIds:first.ids,base:first.records,remoteRecords:first.records});
+ assert.deepEqual(second,first);
+ const restored=merge({activeIds:["a","b"],previousActiveIds:["a"],localIds:second.ids,base:second.records,remoteRecords:second.records});
+ assert.deepEqual(restored.ids,["b"]);assert.deepEqual(restored.records,[remote]);
+});
+test("unapplied favorite is preserved alongside unrelated explicit local removal",()=>{
+ const remote=row("b",true), applied=row("a",true);
+ const r=merge({activeIds:["a"],previousActiveIds:["a"],base:[applied,remote],remoteRecords:[applied,remote],localIds:[],localIntents:[edit("a",false,applied.revision)]});
+ assert.equal(r.records.find(x=>x.id==="a").wanted,false);
+ assert.deepEqual(r.records.find(x=>x.id==="b"),remote);
+});
+test("legacy removal still applies to an actually selected favorite",()=>{
+ const applied=row("a",true);
+ const r=merge({activeIds:["a"],previousActiveIds:["a"],base:[applied],remoteRecords:[applied],localIds:[]});
+ assert.equal(r.records[0].wanted,false);assert.deepEqual(r.ids,[]);
+});
+test("explicit removal and confirmed album deletion still create tombstones",()=>{
+ const remote=row("b",true);
+ const explicit=merge({activeIds:["a"],previousActiveIds:["a"],base:[remote],remoteRecords:[remote],localIntents:[edit("b",false,remote.revision)]});
+ assert.equal(explicit.records[0].wanted,false);
+ const deleted=merge({activeIds:["a"],previousActiveIds:["a"],base:[remote],remoteRecords:[remote],deletedIds:["b"]});
+ assert.equal(deleted.records[0].wanted,false);
+});
+test("remote tombstone is not resurrected by later album recovery",()=>{
+ const old=row("b",true), removed=row("b",false);
+ const r=merge({activeIds:["a","b"],previousActiveIds:["a"],base:[old],remoteRecords:[removed],localIds:[]});
+ assert.deepEqual(r.records,[removed]);assert.deepEqual(r.ids,[]);
+});

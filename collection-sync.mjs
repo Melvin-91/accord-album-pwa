@@ -332,7 +332,7 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
       const connection = client(), remote = await connection.read();
       return findCollectionAlbum(remote.albums, album, store.links());
     },
-    async sync({ chooseConflicts, confirm, onProgress = () => {}, scoutRows = [], onScoutConfirmed = () => {} }) {
+    async sync({ chooseConflicts, confirm, onProgress = () => {}, scoutRows = [], onScoutConfirmed = () => {}, canCommit = () => true }) {
       if(!unified&&scoutRows.length)throw Error("Sincronizzazione Scout richiede il catalogo unificato.");
       if (uncertainWrite()) throw new Error("Usa Verifica su GitHub prima di sincronizzare.");
       const durationSnapshot = store.durationSnapshot(), before = store.state;
@@ -469,7 +469,7 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
       for (const id of retained) deleted.delete(id);
       const deletedAlbums = [...deleted.values()].sort((a, b) => a.id.localeCompare(b.id));
       const favoriteRemote=unified&&Object.hasOwn(remote.extensions,FAVORITES_KEY)?readFavoriteDocument(remote.extensions[FAVORITES_KEY]):[];
-      const favorites=unified?reconcileFavorites({localIds:before.preferences.favoriteIds,base:before.favoriteBase,localIntents:before.favoriteIntents,mergeIntents:before.favoriteMergeIntents,remoteRecords:favoriteRemote,activeIds:merged.albums.map(a=>a.id),deletedIds:deletedAlbums.map(a=>a.id)}):null;
+      const favorites=unified?reconcileFavorites({localIds:before.preferences.favoriteIds,base:before.favoriteBase,localIntents:before.favoriteIntents,mergeIntents:before.favoriteMergeIntents,remoteRecords:favoriteRemote,activeIds:merged.albums.map(a=>a.id),previousActiveIds:before.base.map(a=>a.id),deletedIds:deletedAlbums.map(a=>a.id)}):null;
       const favoritesOutgoing=unified&&JSON.stringify(favorites.records)!==JSON.stringify(favoriteRemote);
       const favoritesIncoming=unified&&JSON.stringify(favorites.ids)!==JSON.stringify([...(before.preferences.favoriteIds||[])].sort((a,b)=>a.localeCompare(b)));
       const deletionsChanged = !equalAlbums(remote.deletedAlbums, deletedAlbums);
@@ -505,17 +505,21 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
       const favoriteLibrarySha=unified?(libraryBytes?await gitBlobSha(libraryBytes):remote.librarySha):null;
       if (libraryBytes?.length > 100 * 1024 * 1024) throw new Error("library.json supera il limite GitHub di 100 MiB.");
       if (unified) await connection.verifyLegacy(remote.branch, remote.migration);
+      if (!canCommit()) return false;
       for (const [id, data] of selected) await covers.put(id, data);
       let coversWritten = false, albumsWritten = false, durationsWritten = false, libraryWritten = false;
       try {
         connection.assertCurrent();
+        // Last interruptible boundary. Once a transaction starts, preserve the
+        // existing uncertain-write recovery and complete verified receipts.
+        if (!canCommit()) return false;
         if (coversOutgoing) {
           await connection.write("covers.bin", archive, remote.coversSha, remote.branch);
           coversWritten = true;
         }
         if (unified) {
           if (libraryBytes) {
-            const blobSha = await gitBlobSha(libraryBytes);
+            const blobSha = favoriteLibrarySha;
             connection.assertCurrent();
             expectedLibraryWrite = JSON.stringify({ owner, branch: remote.branch, blobSha });
             storage.setItem(LIBRARY_WRITE_KEY, expectedLibraryWrite);

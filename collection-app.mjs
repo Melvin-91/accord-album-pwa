@@ -1,6 +1,6 @@
-import {suiteFeedback,suiteSyncState,suiteConfirm,installSuiteUpdate} from "./suite-interactions.mjs?v=2";
+import {suiteFeedback,suiteSyncState,suiteConfirm,suiteInformation,installSuiteUpdate} from "./suite-interactions.mjs?v=2";
 import {readAppearance,applyAppearance,mountAppearance} from "./suite-accessibility.mjs?v=1";
-import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntents, readScoutWishlist, localWishIntents} from "./transfer-queue.mjs?v=5";
+import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntents, readScoutWishlist, localWishIntents, wishObservation, wishText} from "./transfer-queue.mjs?v=5";
 import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
@@ -18,9 +18,9 @@ import { showEditionComparison } from "./edition-comparison.mjs?v=5";
 import { initializePhysicalCollection } from "./physical-collection-ui.mjs?v=4";
 import { PHYSICAL_KEY, physicalKey } from "./physical-collection.mjs?v=2";
 import { RECENT_CATALOG_SEARCHES, recentCatalogSearches, rememberCatalogSearch, clearCatalogSearches, catalogSearchCorrections,
-  collectionRows, collectionGenres, collectionAnomalies, catalogSearchFields, catalogSearchInput } from "./collection-qol.mjs?v=6";
+  collectionRows, collectionGenres, collectionAnomalies, catalogSearchFields, catalogSearchInput, catalogTransportFailure } from "./collection-qol.mjs?v=6";
 
-import {sortRows,collectionStats,listeningCandidates,importIntent,scoutIdentity,scoutSnapshot,validPersonalCover,makePersonalCover,personalCards,readScoutPersonal} from "./album-qol-v2.mjs?v=4";
+import {sortRows,collectionStats,listeningCandidates,importIntent,scoutIdentity,scoutSnapshot,validPersonalCover,makePersonalCover,savePersonalCover,removePersonalCover,personalCards,readScoutPersonal} from "./album-qol-v2.mjs?v=4";
 installCommandIcons(document);
 installSelectWheelGuard(document);
 
@@ -32,7 +32,7 @@ const qolWrite=(key,value)=>{try{localStorage.setItem("accord-qol:"+key,JSON.str
 let qolReverse=!!qolRead("reverse",false),qolMulti=false;
 const qolSelection=new Set();
 let scoutImported=qolRead("scout-import",null),personalArt=qolRead("personal-art",{});if(!personalArt||typeof personalArt!=="object"||Array.isArray(personalArt))personalArt={};
-let scoutLive=null,suiteSyncBusy=false,suitePhysicalDirty=false,suiteRefreshQueued=false;
+let scoutLive=null,suiteSyncBusy=false,suitePhysicalDirty=false,suiteRefreshQueued=false,inboxBusy=false,supportActionPending=false;
 let qolActionsOrigin=null,localAdded=qolRead("added-local",{});if(!localAdded||typeof localAdded!=="object"||Array.isArray(localAdded))localAdded={};
 const recordLocalAdded=id=>{localAdded[id]=Date.now();qolWrite("added-local",localAdded)};
 const stateIcon = (status) => commandIconElement(commandIconName(states[status]), document);
@@ -104,18 +104,18 @@ function trustedCoverUrl(value) {
         || host === "spotifycdn.com" || host.endsWith(".spotifycdn.com"));
   } catch { return false; }
 }
-function report(message, error = false) {
+function report(message, error = false, state = error ? "error" : "info") {
   delete $("feedback").dataset.updateWait;
-  suiteFeedback($("feedback"),message,error?"error":"info");
+  suiteFeedback($("feedback"),message,state);
   if ($("qolActionsDialog").open) {
     const feedback = $("actionFeedback");
     feedback.hidden = false;
-    suiteFeedback(feedback,message,error?"error":"info");
+    suiteFeedback(feedback,message,state);
   }
   const active=[...document.querySelectorAll("dialog[open]")].at(-1);
-  if(active&&active!==$("qolActionsDialog")&&active!==$("addDialog")&&!active.classList.contains("suite-update-dialog")){let status=active.querySelector("[data-suite-dialog-feedback]");if(!status){status=node("p","",{ "data-suite-dialog-feedback":"1" });active.append(status)}suiteFeedback(status,message,error?"error":"info")}
+  if(active&&active!==$("qolActionsDialog")&&active!==$("addDialog")&&!active.classList.contains("suite-update-dialog")){let status=active.querySelector("[data-suite-dialog-feedback]");if(!status){status=node("p","",{ "data-suite-dialog-feedback":"1" });active.append(status)}suiteFeedback(status,message,state)}
   if ($("addDialog").open) {
-    suiteFeedback($("catalogStatus"),message,error?"error":"info");
+    suiteFeedback($("catalogStatus"),message,state);
   }
 }
 async function services() {
@@ -526,7 +526,7 @@ function albumCard(album, favorite, duration) {
     album.rating === null ? "Senza voto" : `Voto ${String(album.rating).replace(".", ",")}`));
   card.append(stateLine);
   const options = node("details", "", { class: "album-options", name: "collection-album" });
-  options.append(node("summary", "Gestisci album", { "data-control": "options", "data-command-icon": "controls" }));
+  options.append(node("summary", "", { role:"button", "aria-label":"Gestisci album — "+album.name+" · "+album.artist, "aria-haspopup":"dialog", "aria-controls":"qolActionsDialog", "data-control": "options", "data-command-icon": "controls" }));
   options.addEventListener("toggle", () => {
     if (options.open && options.isConnected) closeAlbumOptions(options);
   });
@@ -595,7 +595,7 @@ function albumCard(album, favorite, duration) {
     } catch (error) { report(error.message, true); }
   });
   management.append(openWith);remove.textContent="Rimuovi album";remove.classList.add("suite-danger");const danger=node("div","",{class:"suite-album-menu-group"});danger.append(remove);options.append(danger);footer.append(favoriteButton, open); card.append(footer, options);
-  options.querySelector("summary").addEventListener("click",event=>{event.preventDefault();if(busy||$("qolActionsDialog").open)return;closeAlbumOptions();const mosaic=$("qolView").value==="mosaic";qolActionsOrigin={options,id:album.id,footer:mosaic?footer:null,card};$("actionFeedback").hidden=true;$("qolActionsTitle").textContent=album.name;$("qolActionsBody").replaceChildren(...(mosaic?[footer]:[]),...[...options.children].slice(1));const body=$("qolActionsBody");const supports=supportPanel(album.artist,album.name);body.insertBefore(supports,body.querySelector(".suite-album-menu-group"));const cover=body.querySelector(".qol-art-controls");if(cover&&!cover.parentElement.matches("details")){const d=node("details","",{class:"filter-disclosure suite-album-menu-group"});d.append(node("summary","Copertina personale"),cover);body.insertBefore(d,danger)}body.append(danger);$("qolActionsDialog").showModal()});
+  options.querySelector("summary").addEventListener("click",event=>{event.preventDefault();if(busy||$("qolActionsDialog").open||qolActionsOrigin)return;closeAlbumOptions();const mosaic=$("qolView").value==="mosaic";qolActionsOrigin={options,id:album.id,footer:mosaic?footer:null,card};options.querySelector("summary").focus({preventScroll:true});$("actionFeedback").hidden=true;$("qolActionsTitle").textContent=album.name;$("qolActionsBody").replaceChildren(...(mosaic?[footer]:[]),...[...options.children].slice(1));const body=$("qolActionsBody");const supports=supportPanel(album.artist,album.name);body.insertBefore(supports,body.querySelector(".suite-album-menu-group"));const cover=body.querySelector(".qol-art-controls");if(cover&&!cover.parentElement.matches("details")){const d=node("details","",{class:"filter-disclosure suite-album-menu-group"});d.append(node("summary","Copertina personale"),cover);body.insertBefore(d,danger)}body.append(danger);$("qolActionsDialog").showModal()});
   return card;
 }
 function closeAlbumOptions(except = null) {
@@ -663,16 +663,24 @@ function render() {
       canonicalBadges.hidden=!physical?.cd&&!physical?.vinyl;
       canonicalBadges.style.display=canonicalBadges.hidden?"none":"";
     }
-    if (!album && !element.querySelector(".associate-support")) {
-      const match = node("button", "Associa a una scheda album", {type:"button", class:"secondary associate-support"});
-      match.onclick = () => run(async () => {
-        if (await chooseSupportAlbum(physical, physical)) await performSync();
+    if (!album && !element.querySelector(".album-options")) {
+      const options=node("details","",{class:"album-options",name:"collection-album"});
+      const trigger=node("summary","",{role:"button","aria-label":"Gestisci album — "+physical.title+" · "+physical.artist,"aria-haspopup":"dialog","aria-controls":"qolActionsDialog","data-control":"options","data-command-icon":"controls"});
+      const match=node("button","Associa a una scheda album",{type:"button",class:"secondary associate-support"});
+      match.onclick=()=>{if(busy)return;$("qolActionsDialog").close();return run(async()=>{if(await chooseSupportAlbum(physical,physical))await performSync()})};
+      options.append(trigger,match);element.append(options);
+      trigger.addEventListener("click",event=>{
+        event.preventDefault();if(busy||$("qolActionsDialog").open||qolActionsOrigin)return;
+        closeAlbumOptions();qolActionsOrigin={options,id,footer:null,card:element};
+        trigger.focus({preventScroll:true});$("actionFeedback").hidden=true;$("qolActionsTitle").textContent=physical.title;
+        const body=$("qolActionsBody");body.replaceChildren(supportPanel(physical.artist,physical.title),...[...options.children].slice(1));
+        const cover=body.querySelector(".qol-art-controls");if(cover){const disclosure=node("details","",{class:"filter-disclosure suite-album-menu-group"});disclosure.append(node("summary","Copertina personale"),cover);body.append(disclosure)}
+        $("qolActionsDialog").showModal();
       });
-      element.append(match);
     }
-    if(!album&&!element.querySelector(".qol-physical-scout")){const links=node("details","",{class:"qol-physical-scout"});links.append(node("summary","Gestisci supporti"),supportPanel(physical.artist,physical.title));element.append(links)}
-    const artKey=scoutIdentity(album?.artist||physical?.artist,album?.name||physical?.title);const art=personalArt[artKey];const artBox=element.querySelector(".artwork");if(artBox){const old=artBox.querySelector(".qol-personal-art");if(validPersonalCover(art)){if(!old||old.dataset.src!==art){old?.remove();const image=node("img","",{class:"qol-personal-art loaded",alt:"Copertina personale"});image.dataset.src=art;const bytes=Uint8Array.from(atob(art.split(",")[1]),x=>x.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));image.onload=image.onerror=()=>URL.revokeObjectURL(url);image.src=url;artBox.append(image)}}else old?.remove()}
-    if(!element.querySelector(".qol-art-controls")&&(!qolActionsOrigin||qolActionsOrigin.id!==id)){const controls=node("div","",{class:"qol-art-controls"}),label=node("label","Copertina personale"),file=node("input","",{type:"file",accept:"image/jpeg,image/png,image/webp"});file.addEventListener("change",async()=>{try{if(!file.files[0]||!await suiteConfirm("Confermi di poter utilizzare e condividere questa immagine personale?"))return;const data=await makePersonalCover(file.files[0]),next={...personalArt,[artKey]:data};if(JSON.stringify(next).length>1200000)throw Error("Archivio copertine personali pieno.");localStorage.setItem("accord-qol:personal-art",JSON.stringify(next));personalArt=next;render();report("Copertina personale salvata.")}catch(e){report(e.message,true)}finally{file.value=""}});label.append(file);controls.append(label);const remove=node("button","Rimuovi copertina personale",{type:"button",class:"secondary"});remove.addEventListener("click",()=>{delete personalArt[artKey];qolWrite("personal-art",personalArt);render()});controls.append(remove);const target=element.querySelector(".album-options");if(target)target.append(controls);else{const details=node("details","",{class:"qol-physical-art"});details.append(node("summary","Copertina personale"),controls);element.append(details)}}
+    const artKey=scoutIdentity(album?.artist||physical?.artist,album?.name||physical?.title);const art=personalArt[artKey];const artBox=element.querySelector(".artwork");if(artBox){const old=artBox.querySelector(".qol-personal-art");if(validPersonalCover(art)){if(!old||old.dataset.src!==art){old?.remove();const image=node("img","",{class:"qol-personal-art loaded",alt:"Copertina personale di "+(album?.name||physical?.title)});image.dataset.src=art;const bytes=Uint8Array.from(atob(art.split(",")[1]),x=>x.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));image.onload=image.onerror=()=>URL.revokeObjectURL(url);image.src=url;artBox.append(image)}}else old?.remove()}
+    if(!element.querySelector(".qol-art-controls")&&(!qolActionsOrigin||qolActionsOrigin.id!==id)){const controls=node("div","",{class:"qol-art-controls"}),label=node("label","Copertina personale"),file=node("input","",{type:"file",accept:"image/jpeg,image/png,image/webp"});file.addEventListener("change",async()=>{const selected=file.files[0];if(!selected||file.disabled)return;file.disabled=true;remove.disabled=true;try{if(!await suiteConfirm("Confermi di poter utilizzare e condividere questa immagine personale?"))return;const data=await makePersonalCover(selected);personalArt=savePersonalCover(personalArt,artKey,data,localStorage);render();report("Copertina personale salvata.")}catch(e){report(e.message,true)}finally{file.value="";file.disabled=false;remove.disabled=false}});label.append(file);controls.append(label);const remove=node("button","Rimuovi copertina personale",{type:"button",class:"secondary qol-remove-art"});remove.hidden=!validPersonalCover(art);remove.addEventListener("click",()=>{try{personalArt=removePersonalCover(personalArt,artKey,localStorage);render();report("Copertina personale rimossa.")}catch{report("Impossibile rimuovere la copertina personale. Riprova.",true)}});controls.append(remove);const target=element.querySelector(".album-options");if(target)target.append(controls);else{const details=node("details","",{class:"qol-physical-art"});details.append(node("summary","Copertina personale"),controls);element.append(details)}}
+    const removeArt=element.querySelector(".qol-remove-art")||(qolActionsOrigin?.id===id?$("qolActionsBody").querySelector(".qol-remove-art"):null);if(removeArt)removeArt.hidden=!validPersonalCover(art);
     element.querySelector(".qol-watch")?.remove();const tracked=(scoutLive?.rows||scoutImported?.rows||[]).filter(x=>x.priority!=="paused"&&scoutIdentity(x.artist,x.album)===scoutIdentity(album?.artist||physical?.artist,album?.name||physical?.title));if(tracked.length){const badge=node("p","Scout · "+[...new Set(tracked.map(x=>x.format==="Vinyl"?"Vinile":"CD"))].join(" + "),{class:"qol-watch muted",title:scoutLive?"Wishlist Scout verificata":"Ultimo backup Scout importato, non aggiornamento live"});(element.querySelector(".album-metadata")||element).append(badge)}
     let select=element.querySelector(".qol-select");
     if(qolMulti&&album){if(!select){select=node("label","Seleziona",{class:"qol-select"});const check=node("input","",{type:"checkbox","aria-label":"Seleziona "+album.name});select.prepend(check);check.addEventListener("change",()=>{if(check.checked)qolSelection.add(id);else qolSelection.delete(id);$("qolSelected").textContent=qolSelection.size+" selezionati"});element.prepend(select)}select.querySelector("input").checked=qolSelection.has(id)}else select?.remove();
@@ -1123,13 +1131,20 @@ $("qolStats").addEventListener("click",()=>run(async()=>{
    for(const [name,count] of values){const row=node("div","",{class:"suite-stat-row"});row.append(node("dt",name),node("dd",formatCount(count)));list.append(row)}
    if(values.length)group.append(list);else group.append(node("p","Nessun dato.",{class:"muted"}));stats.append(group);
  }
- if(scoutImported){const group=node("div","",{class:"suite-stat-group"});group.append(node("h3","Scout · ultimo backup importato"),node("p",scoutImported.rows.length+" supporti in wishlist · "+scoutImported.purchases+" acquisti · "+scoutImported.spend.toLocaleString("it-IT",{style:"currency",currency:"EUR"})+" spesi ("+scoutImported.known+" prezzi noti)",{class:"muted"}));stats.append(group)}
- await choice("Statistiche raccolta",[stats],[["close","Chiudi"]]);
+ if(scoutImported){
+   const group=node("div","",{class:"suite-stat-group"}),grid=node("div","",{class:"suite-stat-grid"});
+   group.append(node("h3","Scout · ultimo backup importato"));
+   for(const [label,value] of [["Supporti in wishlist",formatCount(scoutImported.rows.length)],["Acquisti Scout",formatCount(scoutImported.purchases)],["Spesa totale",scoutImported.spend.toLocaleString("it-IT",{style:"currency",currency:"EUR"})],["Prezzi noti",formatCount(scoutImported.known)]]){
+     const metric=node("div","",{class:"suite-stat-metric"});metric.append(node("span",label),node("strong",value));grid.append(metric);
+   }
+   group.append(grid);stats.append(group);
+ }
+ await suiteInformation("Statistiche raccolta",[stats],{dialog:$("choiceDialog"),returnFocus:$("qolStats")});
 }));
 function scoutStatus(){ $("qolScoutStatus").textContent=scoutImported?"Backup importato il "+new Date(scoutImported.imported_at).toLocaleString("it-IT")+". Dati non in tempo reale.":"Nessun backup Scout importato."}scoutStatus();$("qolScoutFile").addEventListener("change",async()=>{try{const f=$("qolScoutFile").files[0];if(!f||f.size>5000000)throw Error("File non valido.");scoutImported=scoutSnapshot(JSON.parse(await f.text()));qolWrite("scout-import",scoutImported);scoutStatus();render()}catch(e){report(e.message,true)}finally{$("qolScoutFile").value=""}});$("qolScoutClear").addEventListener("click",()=>{scoutImported=null;qolWrite("scout-import",null);scoutStatus();render()});
 $("qolScoutRead").addEventListener("click",()=>run(async()=>{scoutImported=await readScoutPersonal(localStorage.getItem("accord-album-token"));qolWrite("scout-import",scoutImported);scoutStatus();report("Dati Scout aggiornati in sola lettura.")}));
 $("qolArtExport").addEventListener("click",async()=>{if(!store||!await suiteConfirm("Esportare le schede degli album per Scout? Saranno incluse solo le copertine personali autorizzate, non gli accessi o le copertine dei servizi musicali."))return;const {visible}=collectionRows(store.state.albums,store.state.physical);const content=JSON.stringify(personalCards(visible,personalArt));const url=URL.createObjectURL(new Blob([content],{type:"application/json"})),link=node("a","",{href:url,download:"accord-schede-personali.json"});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)});
-$("qolActionsClose").addEventListener("click",()=>$("qolActionsDialog").close());$("qolActionsDialog").addEventListener("close",()=>{const origin=qolActionsOrigin;qolActionsOrigin=null;if(origin?.options.isConnected){$("qolActionsBody").querySelector(".suite-supports")?.remove();const cover=$("qolActionsBody").querySelector(".qol-art-controls");if(cover?.parentElement.matches("details"))cover.parentElement.replaceWith(cover);for(const c of [...origin.options.children].slice(1))c.remove();if(origin.footer&&origin.card.isConnected)origin.card.insertBefore(origin.footer,origin.options);origin.options.append(...$("qolActionsBody").children)}else $("qolActionsBody").replaceChildren();render();[...$("albumList").children].find(c=>c.dataset.id===origin?.id)?.querySelector("summary")?.focus({preventScroll:true})});
+$("qolActionsClose").addEventListener("click",()=>$("qolActionsDialog").close());$("qolActionsDialog").addEventListener("close",()=>{const origin=qolActionsOrigin;qolActionsOrigin=null;const active=document.activeElement,restoreFocus=!active||active===document.body||active===document.documentElement||origin?.options.contains(active)||$("qolActionsDialog").contains(active);if(origin?.options.isConnected){$("qolActionsBody").querySelector(".suite-supports")?.remove();const cover=$("qolActionsBody").querySelector(".qol-art-controls");if(cover?.parentElement.matches("details"))cover.parentElement.replaceWith(cover);for(const c of [...origin.options.children].slice(1))c.remove();if(origin.footer&&origin.card.isConnected)origin.card.insertBefore(origin.footer,origin.options);origin.options.append(...$("qolActionsBody").children)}else $("qolActionsBody").replaceChildren();render();if(restoreFocus&&!document.querySelector("dialog[open]"))[...$("albumList").children].find(c=>c.dataset.id===origin?.id)?.querySelector(".album-options>summary")?.focus({preventScroll:true})});
 $("qolGenreApply").addEventListener("click",async()=>{const g=$("qolGenre").value.trim();if(!g||!qolSelection.size||busy)return;if(await suiteConfirm("Aggiungere il genere a "+qolSelection.size+" album?")){if(mutate(()=>store.addGenreMany([...qolSelection],g)))$("qolClear").click()}});
 for(const [id,format] of [["qolCD","cd"],["qolVinyl","vinyl"]])$(id).addEventListener("click",async()=>{if(!qolSelection.size||busy)return;if(await suiteConfirm("Segnare "+qolSelection.size+" supporti come posseduti?")){if(mutate(()=>store.addPhysicalMany([...qolSelection],format)))$("qolClear").click()}});
 $("qolPick").addEventListener("click",()=>run(async()=>{const timeLabel=node("label","Minuti disponibili (0 = nessun limite)"),minutesInput=node("input","",{type:"number",min:"0",max:"1440",value:"60"});timeLabel.append(minutesInput);const ratingLabel=node("label","Voto minimo (0 = qualsiasi)"),ratingInput=node("select");for(const v of [0,2,3,3.5,4,4.5,5])ratingInput.append(node("option",v===0?"Qualsiasi":String(v).replace(".",","),{value:String(v)}));ratingLabel.append(ratingInput);if(await choice("Cosa ascolto oggi?",[node("p","Uso anche i filtri correnti: genere, stato, supporto e preferiti."),timeLabel,ratingLabel],[["cancel","Annulla"],["pick","Suggerisci"]])!=="pick")return;const minutes=Number(minutesInput.value),minRating=Number(ratingInput.value);if(!Number.isFinite(minutes)||minutes<0||minutes>1440)return;const {visible}=collectionRows(store.state.albums,store.state.physical,collectionFilters()),candidates=listeningCandidates(visible,store.durations(),minutes,minRating);if(!candidates.length){report("Nessun album compatibile con i filtri e la durata.");return}const picked=candidates[Math.floor(Math.random()*candidates.length)];if(await choice("Cosa ascolto oggi?",[node("p",picked.artist+" — "+picked.name)], [["cancel","Chiudi"],["show","Mostra album"]])==="show")revealCollectionAlbum(picked.id)}));
@@ -1196,11 +1211,12 @@ $("durationFailures").addEventListener("click", (event) => {
 $("duplicates").addEventListener("click", () => {
   try { $("settingsDialog").close(); showDuplicates(); } catch (error) { report(error.message, true); }
 });
+$("addDialog").addEventListener("close",()=>{const active=document.activeElement;if(!document.querySelector("dialog[open]")&&!revealedAlbum&&(!active||active===document.body||active===$("openAdd")||$("addDialog").contains(active)))$("openAdd").focus({preventScroll:true})});
 $("openAdd").addEventListener("click", async () => {
   await run(async () => {
   const client = await services(); $("catalogService").value = client.provider;
   refreshCatalogSearches();
-  $("catalogStatus").textContent = "Scegli un catalogo, inserisci artista o titolo e premi Cerca album.";
+  suiteFeedback($("catalogStatus"),"Scegli un catalogo, inserisci artista o titolo e premi Cerca album.","info");
   physicalCollection.showCatalog();
   $("addDialog").showModal();
   $("catalogBody").scrollTop = 0;
@@ -1302,7 +1318,7 @@ $("catalogForm").addEventListener("submit", (event) => {
     refreshCatalogSearches();
     const controller = new AbortController();
     catalogAbort = controller; resultAlbums = []; renderResults(); disable();
-    report("Ricerca in corso. Puoi annullarla.");
+    report("Ricerca in corso… Puoi annullarla.",false,"working");
     try {
       const albums = await client.search(query, { signal: controller.signal, reference, criteria,
         chooseArtists: (artists, info) => chooseTidalSearchArtists(artists, info, controller) });
@@ -1311,14 +1327,14 @@ $("catalogForm").addEventListener("submit", (event) => {
       resultCoverUrls = new Map(resultAlbums.map((album) => [album.id, client.coverUrl(album)]).filter(([, url]) => url));
       resultMetadata = new Map(resultAlbums.map((album) => [album.id, client.releaseMetadata(album)]));
       renderResults();
-      report(resultAlbums.length ? `${resultAlbums.length} risultati prima dei filtri Live, Singoli ed EP.`
-        : "Nessun album corrisponde nei risultati restituiti dal catalogo.");
+      report(resultAlbums.length ? `${resultAlbums.length} ${resultAlbums.length===1?"risultato":"risultati"} prima dei filtri Live, Singoli ed EP.`
+        : "Nessuna corrispondenza. Modifica i criteri o incolla il link dell’album.");
     } catch (error) {
       if (error.name === "AbortError" && controller.signal.aborted) report("Ricerca annullata. Puoi riprovare.");
       else if (error.name === "TimeoutError") throw new Error("Il catalogo non ha risposto. Riprova o incolla il link dell'album.");
       else if (error.name === "AbortError") throw new Error("Connessione al catalogo interrotta. Nessun album aggiunto: riprova la ricerca.");
       else if (/TIDAL HTTP (401|403)\b/.test(error.message)) throw new Error("Accesso TIDAL non valido. Verifica le impostazioni e ricollega il servizio.");
-      else throw error;
+      else { const message = catalogTransportFailure(error); if (message) throw new Error(message); throw error; }
     } finally { catalogAbort = null; }
   });
 });
@@ -1334,6 +1350,11 @@ $("openSettings").addEventListener("click", () => run(async () => {
   $("settingsService").value = client.provider;
   $("linkTarget").value = localStorage.getItem(MUSIC_LINK_TARGET_KEY) === "web" ? "web" : "app";
   await serviceSettings(); $("settingsDialog").showModal();
+}).then(() => {
+  const dialog = $("settingsDialog");
+  if (!dialog.open) return;
+  dialog.querySelector(".dialog-heading button").focus({preventScroll:true});
+  dialog.querySelector(".suite-panel-body").scrollTop = 0;
 }));
 let credentialBackupUrl;
 function clearCredentialPassword() {
@@ -1364,6 +1385,7 @@ $("credentialRestore")?.addEventListener("click", () => run(async () => {
   finally { clearCredentialPassword(); $("credentialFile").value=""; }
 }));
 $("settingsDialog")?.addEventListener("close", () => {
+  const active=document.activeElement;if(!document.querySelector("dialog[open]")&&(!active||active===document.body||active===$("openSettings")||$("settingsDialog").contains(active)))$("openSettings").focus({preventScroll:true});
   clearCredentialPassword();
   if(credentialBackupUrl) { URL.revokeObjectURL(credentialBackupUrl); credentialBackupUrl=undefined; }
   $("credentialDownload").removeAttribute("href"); $("credentialDownload").hidden=true;
@@ -1408,6 +1430,10 @@ document.querySelectorAll("[data-close]").forEach((button) => button.addEventLis
 window.addEventListener("storage", (event) => {
   if ([MUSIC_LINK_TARGET_KEY, "accord-music-service-v1", EDITION_LINKS_KEY,
     "accord-listening-album-durations-v1", "accord-listening-queue-v1"].includes(event.key)) render();
+  if(event.key==="accord-suite:desired-outbox"||event.key===null){
+    for(const panel of document.querySelectorAll("[data-suite-support]"))panel.refreshSupport?.();
+    suiteRefreshQueued=true;
+  }
   if (event.key === null || event.key === "accord-album-pwa-v1" || event.key === PHYSICAL_KEY) {
     report("Raccolta modificata in un'altra scheda. Ricarica prima di continuare.", true);
   }
@@ -1417,67 +1443,84 @@ function supportPanel(artist,title){
  let lastDraw="";
  function draw(){
   let intents=[];try{intents=localWishIntents()}catch{}
-  const signature=JSON.stringify([busy,store.state.physical,scoutLive,intents]);
+  const signature=JSON.stringify([busy,supportActionPending,store.state.physical,scoutLive,intents]);
   if(signature===lastDraw)return;
   lastDraw=signature;
   panel.replaceChildren(node("p","SUPPORTI FISICI",{class:"suite-section-label"}));
-  const same=x=>scoutIdentity(x.artist,x.album||x.title)===scoutIdentity(artist,title);
+  const same=x=>wishText(x.artist)===wishText(artist)&&wishText(x.album||x.title)===wishText(title);
   const albumKey=physicalKey(artist,title);
   const physical=store.state.physical.find(x=>physicalKey(x.artist,x.title)===albumKey)||{};
   let local=[];try{local=localWishIntents()}catch{}
   for(const [format,key,name] of [["CD","cd","CD"],["Vinyl","vinyl","Vinile"]]){
    const row=node("div","",{class:"suite-support-row"}),choices=node("div","",{class:"suite-view-picker",role:"group","aria-label":name});
-   const pending=[...(scoutLive?.pending||[]),...local].filter(x=>same(x)&&x.format===format).at(-1);
+   const conflict=local.some(x=>x.conflict&&same(x)&&x.format===format)||(scoutLive?.albumHeads||[]).some(x=>same(x)&&x.format===format&&x.rejected)||(scoutLive?.scoutHeads||[]).some(x=>same(x)&&x.format===format&&x.rejected&&(scoutLive?.albumHeads||[]).some(h=>h.id===x.rejected&&h.wanted));
+   const pending=[...(scoutLive?.pending||[]),...local].filter(x=>!x.conflict&&same(x)&&x.format===format).at(-1);
+   const observation=wishObservation(artist,title,format,scoutLive);
    const wanted=pending?pending.wanted:!!scoutLive?.rows.some(x=>same(x)&&x.format===format);
    const owned=!!physical[key],current=owned?"owned":wanted?"wanted":"none";
    row.append(node("label",name));
    for(const [value,label] of [["none","Nessuno"],["wanted","Desiderato"],["owned","Posseduto"]]){
     const button=node("button",label,{type:"button",class:"secondary","aria-pressed":String(current===value)});
-    button.disabled=busy||(!scoutLive&&value!=="owned"&&value!=="wanted"&&!owned&&!wanted);
+    button.disabled=busy||supportActionPending||(!scoutLive&&value!=="owned"&&value!=="wanted"&&!owned&&!wanted);
     button.onclick=async()=>{
-     if(busy){report("Sincronizzazione in corso. Riprova tra poco.",true);return;}
-     if(value===current&&!(owned&&wanted&&value==="owned"))return;
-     if(owned&&value!=="owned"&&!await suiteConfirm("Rimuovere "+name+" dai supporti posseduti?"))return;
+     if(busy||supportActionPending){report("Sincronizzazione in corso. Riprova tra poco.",true);return;}
+     if(value===current&&!(owned&&wanted&&value==="owned")&&!conflict)return;
+     supportActionPending=true;button.disabled=true;
      try{
-      if(value==="wanted"){queueWishIntent(artist,title,format,true);if(owned){store.setPhysicalFormat(artist,title,key,false);suitePhysicalDirty=true}}
-      else if(value==="owned"){if(!owned){store.setPhysicalFormat(artist,title,key,true);suitePhysicalDirty=true}if(wanted&&await suiteConfirm("Interrompere anche la ricerca in Scout per "+name+"?"))queueWishIntent(artist,title,format,false)}
-      else {if(wanted)queueWishIntent(artist,title,format,false);if(owned){store.setPhysicalFormat(artist,title,key,false);suitePhysicalDirty=true}}
-      if(suitePhysicalDirty)localStorage.setItem("accord-suite:physical-pending","1");
-      draw();report(name+" · "+label+". Modifica salvata sul dispositivo.");void refreshSuite();
-     }catch(e){lastDraw="";report(e.message,true);draw()}
+      if(owned&&value!=="owned"&&!await suiteConfirm("Rimuovere "+name+" dai supporti posseduti?"))return;
+      store.assertCurrent();
+      const validate=()=>store.assertCurrent();
+      if(value==="wanted"){await queueWishIntent(artist,title,format,true,validate,observation);if(owned){store.setPhysicalFormat(artist,title,key,false);suitePhysicalDirty=true}}
+      else if(value==="owned"){if(!owned){store.setPhysicalFormat(artist,title,key,true);suitePhysicalDirty=true}if(wanted&&await suiteConfirm("Interrompere anche la ricerca in Scout per "+name+"?"))await queueWishIntent(artist,title,format,false,validate,observation)}
+      else {if(wanted||conflict)await queueWishIntent(artist,title,format,false,validate,observation);if(owned){store.setPhysicalFormat(artist,title,key,false);suitePhysicalDirty=true}}
+      report(name+" · "+label+". Modifica salvata sul dispositivo.");
+     }catch(e){report(e.message,true)}
+     finally{supportActionPending=false;if(suitePhysicalDirty)try{localStorage.setItem("accord-suite:physical-pending","1")}catch(e){report("Modifica locale salvata; sincronizzazione da verificare.",true)}lastDraw="";draw();clearUpdateWait();void refreshSuite()}
     };choices.append(button)
    }
-   row.append(choices,node("p",pending?"Sincronizzazione Scout in attesa":owned?(wanted?"Posseduto · anche monitorato":"Presente nella raccolta fisica"):wanted?"Monitorato da Scout":scoutLive?"Non monitorato":"Stato Scout non verificato",{class:"muted"}));panel.append(row)
+   row.append(choices,node("p",conflict?"Modifica in conflitto. Riprova dopo aver verificato lo stato.":pending?"Sincronizzazione Scout in attesa":owned?(wanted?"Posseduto · anche monitorato":"Presente nella raccolta fisica"):wanted?"Monitorato da Scout":scoutLive?"Non monitorato":"Stato Scout non verificato",{class:"muted"}));panel.append(row)
   }
  }
  draw();panel.refreshSupport=draw;return panel;
 }
-async function safePhysicalSync(scoutRows=[],onScoutConfirmed=()=>{},favoriteOnly=false){
- if(!sync||busy||sync.uncertainWrite())return false;
- let completed=false;await run(async()=>{completed=await sync.sync({scoutRows,onScoutConfirmed,chooseConflicts:async()=>null,confirm:async p=>(!favoriteOnly||(!p.physicalOutgoing&&!p.physicalIncoming))&&!p.migrating&&!p.coversOutgoing&&!p.linksOutgoing&&!(p.linkChangesIncoming||[]).length&&!(p.durationOutgoing||[]).length&&!(p.durationIncoming||[]).length&&JSON.stringify(p.local)===JSON.stringify(p.albums)&&JSON.stringify(p.remote)===JSON.stringify(p.albums),onProgress:()=>{}});});
+function backgroundSyncAllowed(){
+ return !supportActionPending&&!document.hidden&&navigator.onLine&&!document.querySelector("dialog[open]");
+}
+async function safePhysicalSync(scoutRows=[],onScoutConfirmed=()=>{},favoriteOnly=false,automatic=false){
+ if(!sync||busy||sync.uncertainWrite()||(automatic&&!backgroundSyncAllowed()))return false;
+ let completed=false;await run(async()=>{completed=await sync.sync({scoutRows,onScoutConfirmed,canCommit:automatic?backgroundSyncAllowed:()=>true,chooseConflicts:async()=>null,confirm:async p=>(!favoriteOnly||(!p.physicalOutgoing&&!p.physicalIncoming))&&!p.migrating&&!p.coversOutgoing&&!p.linksOutgoing&&!(p.linkChangesIncoming||[]).length&&!(p.durationOutgoing||[]).length&&!(p.durationIncoming||[]).length&&JSON.stringify(p.local)===JSON.stringify(p.albums)&&JSON.stringify(p.remote)===JSON.stringify(p.albums),onProgress:()=>{}});});
  return !!completed;
 }
 let lastFavoriteCheck=0;
 async function refreshSuite(){
- if(suiteSyncBusy||busy||document.querySelector("dialog[open]")){suiteRefreshQueued=true;return;}
- if(!store||!navigator.onLine)return;
+ if(suiteSyncBusy||busy||!backgroundSyncAllowed()){suiteRefreshQueued=true;return;}
+ if(!store)return;
  suiteRefreshQueued=false;
  suiteSyncBusy=true;
+ const canStart=()=>!busy&&backgroundSyncAllowed();
  try{
-  await flushWishIntents();const next=await readScoutWishlist();const changed=!scoutLive||JSON.stringify([next.rows,next.pending])!==JSON.stringify([scoutLive.rows,scoutLive.pending]);scoutLive=next;
-  for(const p of document.querySelectorAll("[data-suite-support]"))p.refreshSupport?.();
-  if(changed&&!document.querySelector("dialog[open]"))render();
- }catch(e){/* Local intents are retained until a confirmed mailbox write. */}
- try{
+  try{
+   if(!await flushWishIntents(canStart)){suiteRefreshQueued=true;return;}
+   if(!canStart()){suiteRefreshQueued=true;return;}
+   const next=await readScoutWishlist();
+   if(!canStart()){suiteRefreshQueued=true;return;}
+   const changed=!scoutLive||JSON.stringify([next.rows,next.pending,next.albumHeads,next.scoutHeads])!==JSON.stringify([scoutLive.rows,scoutLive.pending,scoutLive.albumHeads,scoutLive.scoutHeads]);scoutLive=next;
+   for(const p of document.querySelectorAll("[data-suite-support]"))p.refreshSupport?.();
+   if(changed)render();
+  }catch(e){/* Local intents are retained until a confirmed mailbox write. */}
+  if(!canStart()){suiteRefreshQueued=true;return;}
   if(suitePhysicalDirty||localStorage.getItem("accord-suite:physical-pending")==="1"){
-   if(!document.querySelector("dialog[open]")&&await safePhysicalSync()){suitePhysicalDirty=false;localStorage.removeItem("accord-suite:physical-pending")}
+   if(await safePhysicalSync([],()=>{},false,true)){suitePhysicalDirty=false;localStorage.removeItem("accord-suite:physical-pending")}
+   else if(!canStart()){suiteRefreshQueued=true;return;}
   }
-  if(sync&&!document.hidden&&!document.querySelector("dialog[open]")&&localStorage.getItem("accord-album-token")&&(store.state.favoriteIntents?.length||store.state.favoriteMergeIntents?.length||Date.now()-lastFavoriteCheck>=60000)){
+  if(sync&&canStart()&&localStorage.getItem("accord-album-token")&&(store.state.favoriteIntents?.length||store.state.favoriteMergeIntents?.length||Date.now()-lastFavoriteCheck>=60000)){
+   const needed=await sync.favoriteSyncNeeded();
+   if(!canStart()){suiteRefreshQueued=true;return;}
    lastFavoriteCheck=Date.now();
-   if(await sync.favoriteSyncNeeded()){suiteSyncState($("headerSyncState"),"working");const ok=await safePhysicalSync([],()=>{},true);if(!ok){suiteSyncState($("headerSyncState"),"pending");report("Preferiti salvati sul dispositivo. La condivisione è in attesa; se necessario usa Sincronizza.")}}
+   if(needed){suiteSyncState($("headerSyncState"),"working");const ok=await safePhysicalSync([],()=>{},true,true);if(!ok){if(!canStart()){lastFavoriteCheck=0;suiteRefreshQueued=true;}suiteSyncState($("headerSyncState"),"pending");report("Preferiti salvati sul dispositivo. La condivisione è in attesa; se necessario usa Sincronizza.");}}
   }
  }catch{suiteSyncState($("headerSyncState"),"error");report("Sincronizzazione non disponibile. Le modifiche locali restano salvate.",true)}
- finally{suiteSyncBusy=false;clearUpdateWait();for(const p of document.querySelectorAll("[data-suite-support]"))p.refreshSupport?.();if(suiteRefreshQueued&&!busy&&!document.hidden&&!document.querySelector("dialog[open]"))setTimeout(()=>void refreshSuite(),500)}
+ finally{suiteSyncBusy=false;clearUpdateWait();if(canStart()){for(const p of document.querySelectorAll("[data-suite-support]"))p.refreshSupport?.();if(suiteRefreshQueued)setTimeout(()=>void refreshSuite(),500)}}
 }
 async function chooseSupportAlbum(support, previous = null) {
   const {artist, title} = support;
@@ -1550,18 +1593,25 @@ async function chooseSupportAlbum(support, previous = null) {
 const inbox = $("transferInbox");
 const pendingNotice = $("pendingTransfersNotice");
 pendingNotice.addEventListener("click",()=>{if(!$("collectionTools").open)$("collectionTools").showModal();inbox.open=true;inbox.querySelector("summary")?.focus();});
-let inboxBusy = false;
-async function refreshInbox() {
-  if (inboxBusy || busy || document.querySelector("dialog[open]")) return;
+ inbox.setAttribute("aria-busy","false");
+async function refreshInbox(manual = false) {
+  const dialogs = [...document.querySelectorAll("dialog[open]")];
+  if (inboxBusy || busy || document.hidden || !navigator.onLine || dialogs.some(d=>d!==$("collectionTools")) || (dialogs.length && !manual)) return;
   inboxBusy = true;
+  inbox.setAttribute("aria-busy","true");
+  const previousRetry=inbox.querySelector(".suite-transfer-refresh");if(previousRetry)previousRetry.disabled=true;
   try {
     let rows = await pendingTransfers();
+    // Recheck after the asynchronous read: a modal may have opened meanwhile.
+    const openDialogs=[...document.querySelectorAll("dialog[open]")];
+    if(busy||document.hidden||!navigator.onLine||openDialogs.some(d=>d!==$("collectionTools")))return;
+    const automaticDeferred=openDialogs.length>0;
     let autoFailed=false;
     const automatic=rows.filter(row=>row.automatic||row.cancelled===true);
-    if(automatic.length){
+    if(automatic.length&&!automaticDeferred){
       try{
         let confirmed=[];
-        if(!await safePhysicalSync(automatic,result=>confirmed=result))autoFailed=true;
+        if(!await safePhysicalSync(automatic,result=>confirmed=result,false,true))autoFailed=true;
         else if(confirmed.length){
           await acknowledgeTransfers(confirmed);
           const ids=new Set(confirmed.map(row=>row.id));
@@ -1572,8 +1622,11 @@ async function refreshInbox() {
     pendingNotice.hidden = rows.length === 0;
     pendingNotice.textContent = rows.length + (rows.length === 1 ? " acquisto da sincronizzare da Scout" : " acquisti da sincronizzare da Scout");
     inbox.replaceChildren(node("summary","Da importare da Scout ("+rows.length+")"));
-    if (!rows.length) inbox.append(node("p","Nessun acquisto in attesa."));
+    if (!rows.length) inbox.append(node("p","Nessun trasferimento in attesa.",{class:"empty-state"}));
     for(const row of rows){
+      if(automaticDeferred&&(row.automatic||row.cancelled===true)){
+        inbox.append(node("p","Sincronizzazione in attesa: "+row.artist+" — "+row.album+" · "+(row.format==="CD"?"CD":"Vinile"),{class:"muted"}));continue;
+      }
       if(row.cancelled===true){
         const key=row.format==="CD"?"CD":"Vinile";
         const label=row.artist+" — "+row.album+" · "+key;
@@ -1609,10 +1662,14 @@ async function refreshInbox() {
       };
       inbox.append(button);
     }
-  } catch(e) { inbox.replaceChildren(node("summary","Da importare da Scout"),node("p",e.message)); }
+  } catch(e) {
+    const status=node("p");suiteFeedback(status,"Impossibile aggiornare i trasferimenti. Riprova.","error");
+    const details=node("details","",{class:"filter-disclosure suite-transfer-details"});details.append(node("summary","Dettagli tecnici"),node("p",e.message));
+    inbox.replaceChildren(node("summary","Da importare da Scout"),status,details);
+  }
   finally {
-    const retry = node("button","Aggiorna elenco",{type:"button"}); retry.onclick=refreshInbox;
-    inbox.append(retry); inboxBusy = false;
+    const retry = node("button","Aggiorna elenco",{type:"button",class:"secondary suite-transfer-refresh"}); retry.onclick=()=>void refreshInbox(true);
+    inbox.querySelector(".suite-transfer-refresh")?.remove();inbox.append(retry); inboxBusy = false;inbox.setAttribute("aria-busy","false");clearUpdateWait();
   }
 }
 void refreshInbox();void refreshSuite();
@@ -1635,7 +1692,7 @@ if (callback.searchParams.has("code") || callback.searchParams.has("error")) {
   });
 }
 function updateBlocked(){
- return busy || suiteSyncBusy || Boolean(document.querySelector("dialog[open]:not(.suite-update-dialog)"));
+ return busy || suiteSyncBusy || inboxBusy || supportActionPending || Boolean(document.querySelector("dialog[open]:not(.suite-update-dialog)"));
 }
 function clearUpdateWait(){
  const feedback=$("feedback");

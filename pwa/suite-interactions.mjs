@@ -26,6 +26,24 @@ function showSuiteModal(dialog,doc){
  dialog.addEventListener("close",restore,{once:true});
  try{dialog.showModal()}catch(error){dialog.removeEventListener("close",restore);restore();throw error}
 }
+export function suiteInformation(title,content,{document:doc=document,dialog=null,returnFocus=doc.activeElement}={}){
+ const owned=!dialog;if(!dialog)dialog=doc.createElement("dialog");
+ if(dialog.open)throw Error("Finestra già aperta.");
+ dialog.classList.remove("suite-confirm");dialog.classList.add("suite-panel","suite-information");
+ dialog.setAttribute("aria-label",title);
+ const heading=doc.createElement("div");heading.className="dialog-heading";
+ const label=doc.createElement("h2");label.textContent=title;
+ const close=doc.createElement("button");close.type="button";close.setAttribute("aria-label","Chiudi");close.dataset.commandIcon="close";
+ close.addEventListener("click",()=>dialog.close());
+ heading.append(label,close);
+ const body=doc.createElement("div");body.className="suite-panel-body";body.append(...content);
+ dialog.replaceChildren(heading,body);if(owned)doc.body.append(dialog);
+ return new Promise((resolve,reject)=>{
+  const finish=()=>{if(owned)dialog.remove();resolve();doc.defaultView?.requestAnimationFrame(()=>{if(returnFocus?.isConnected&&!returnFocus.disabled&&(!doc.querySelector("dialog[open]")||returnFocus.closest("dialog[open]")))returnFocus.focus({preventScroll:true})})};
+  dialog.addEventListener("close",finish,{once:true});
+  try{showSuiteModal(dialog,doc)}catch(error){dialog.removeEventListener("close",finish);if(owned)dialog.remove();reject(error)}
+ });
+}
 export function suiteConfirm(message,{title="Conferma operazione",accept="Conferma",cancel="Annulla",document:doc=document}={}){
  return new Promise(resolve=>{
   const dialog=doc.createElement("dialog");dialog.className="suite-confirm";

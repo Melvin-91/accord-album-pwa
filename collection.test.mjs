@@ -6,7 +6,7 @@ import { createHash, webcrypto } from "node:crypto";
 import { ALBUM_STATES, validateAlbum, findCollectionAlbum, addPlaylistAlbums, threeWayMerge, encodeCoverArchive } from "./core.mjs";
 import { createCollectionStore, duplicateCollectionGroups, suggestDuplicateMerge, COLLECTION_KEY } from "./collection-store.mjs";
 import { recentCatalogSearches, rememberCatalogSearch, clearCatalogSearches, catalogSearchCorrections,
-  filteredCollection, collectionGenres, collectionRows, collectionAnomalies, catalogSearchInput, catalogSearchFields } from "./collection-qol.mjs";
+  filteredCollection, collectionGenres, collectionRows, collectionAnomalies, catalogSearchInput, catalogSearchFields, catalogTransportFailure } from "./collection-qol.mjs";
 import { createCollectionSync } from "./collection-sync.mjs";
 import { createCollectionServices } from "./collection-services.mjs";
 import { createTidalAuth, tidalAlbumRecords } from "./tidal.mjs";
@@ -1485,7 +1485,10 @@ test("the active shell contains only collection workflows and precaches its comp
   assert.match(html, /id="duplicates"/); assert.match(html, /Content-Security-Policy/);
   assert.doesNotMatch(html.match(/<header[\s\S]*?<\/header>/)[0], /id="duplicates"/);
   assert.match(html, /class="brand"[\s\S]*<img src="[^"]*accord-180\.png\?brand=album-1445" width="48" height="48" alt="" aria-hidden="true">/);
-  assert.match(html, /class="app-version" id="version">App attiva v6\.5\.2/);
+  const release = html.match(/class="app-version" id="version">App attiva v(\d+\.\d+\.\d+)<\/span>/)?.[1];
+  assert.ok(release, "Missing semantic release in active shell");
+  assert.ok(html.includes(`<title>Accord Album v${release} · La mia raccolta</title>`));
+  assert.ok(sw.includes(`const CACHE = "accord-album-pwa-v${release}";`));
   assert.match(html, /id="openPhysicalTools"[^>]*>Aggiungi CD o vinile non presente nei cataloghi/);
   assert.match(read("physical-collection-ui.mjs"), /id = 'physicalToolsPanel'/);
   assert.doesNotMatch(read("physical-collection-ui.mjs"), /createElement\('dialog'\)/);
@@ -1553,4 +1556,11 @@ test("confirming Dragonlord folds both physical formats into its existing stream
   assert.deepEqual(store.state.albums,[saved]);
   assert.deepEqual(store.state.physical,[{...short,title:saved.name,vinyl:true}]);
   assert.throws(()=>store.associateSupport(saved.id,short,short),/cambiati/);
+});
+
+test("catalog transport failure uses common Italian messages and preserves specific input/access errors",()=>{
+ const unavailable="Ricerca temporaneamente non disponibile. Riprova più tardi.",limited="Ricerca temporaneamente limitata. Riprova tra poco.";
+ for(const error of [new TypeError("Failed to fetch"),{name:"NetworkError",message:"Load failed"},{status:502},{response:{status:503}},new Error("Qobuz ha risposto HTTP 503."),new Error("Spotify HTTP 500. Verifica l'accesso nelle impostazioni.")])assert.equal(catalogTransportFailure(error),unavailable);
+ for(const error of [{status:429},new Error("TIDAL HTTP 429. Cooldown Retry-After condiviso attivo.")])assert.equal(catalogTransportFailure(error),limited);
+ for(const error of [{status:400,message:"Inserisci un artista."},{status:403,message:"Accesso non valido."},{name:"AbortError"},{name:"TimeoutError"},new Error("TIDAL: attendi 12 secondi (Retry-After).")])assert.equal(catalogTransportFailure(error),null);
 });

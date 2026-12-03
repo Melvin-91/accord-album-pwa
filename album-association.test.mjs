@@ -40,7 +40,7 @@ test("alternate playback uses only known native/current editions and never switc
   assert.throws(() => playbackEditions(invalid, source), /non valida/);
   const previous = globalThis.document;
   class Node {
-    constructor() { this.children = []; this.events = {}; }
+    constructor() { this.children = []; this.events = {}; this.style = {}; }
     setAttribute() {}
     removeAttribute() {}
     append(...nodes) { this.children.push(...nodes); }
@@ -70,13 +70,15 @@ test("alternate playback uses only known native/current editions and never switc
     tidal.dispatch("click", { preventDefault() { prevented = true; } });
     assert.equal(prevented, true);
     assert.equal(dialog.open, true);
-    dialog.children.at(-1).dispatch("click");
+    assert.equal(dialog.children.at(-1).className,"suite-confirm-actions");
+    dialog.children.at(-1).children[0].dispatch("click");
     assert.equal(dialog.open, false);
     assert.equal(saved.getItem("accord-music-service-v1"), "qobuz");
     const empty = openPlaybackServiceDialog({ storage: storage(), album: source, provider: "spotify", report() {} });
     assert.match(empty.children[2].textContent, /Non ci sono altri servizi/);
     assert.equal(empty.children.some(node => node.href), false);
-    empty.children.at(-1).dispatch("click");
+    assert.equal(empty.children.at(-1).className,"suite-confirm-actions");
+    empty.children.at(-1).children[0].dispatch("click");
     assert.equal(empty.open, false);
     saved.setItem("accord-music-link-target-v1", "web");
     const web = openPlaybackServiceDialog({ storage: saved, album: source, provider: "qobuz", report() {} });
@@ -220,6 +222,7 @@ test("one chooser keeps catalog search and shared album links together for all t
         load: async value => { reads++; assert.equal(value, id); return album; },
         selected: record => { selected++; assert.equal(record.id, id); } });
       assert.equal(dialog.children[1].children[1].children[0].value, "Band Album");
+      assert.equal(dialog.children[1].children[2].textContent, "Cerca album");
       assert.equal(dialog.children[1].children[3].children[0].type, "text");
       await dialog.children[1].children[2].events.click();
       assert.equal(searches, 1); assert.equal(dialog.open, true); assert.equal(selected, 0);
