@@ -134,16 +134,14 @@ dialog::backdrop { background: #090c10cc; }
 .tidal-preview-dialog iframe { display: block; width: 100%; height: 480px; min-height: 240px; border: 0; }
 #addDialog { padding: 0; overflow: hidden; }
 #addDialog[open] { display: flex; flex-direction: column; }
-#addDialog > .dialog-heading { flex: 0 0 auto; padding: 22px 22px 0; }
 #addDialog > .dialog-heading button { flex-shrink: 0; }
-#catalogBody { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 22px 22px; }
 dialog p { line-height: 1.6; overflow-wrap: anywhere; }
 dialog form, dialog section { display: grid; gap: 16px; }
 dialog section { border-top: 1px solid var(--line); padding: 18px 0; }
 dialog section h3 { margin-bottom: 0; font-size: 1rem; font-weight: 600; }
 .dialog-actions { margin-top: 16px; }
 #catalogForm { grid-template-columns: minmax(0, 1fr); }
-.catalog-criteria { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.catalog-criteria { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .catalog-criteria > :is(.catalog-reference, small) { grid-column: 1 / -1; }
 #catalogForm fieldset { display: flex; flex-wrap: wrap; gap: 12px; border: 1px solid var(--line); border-radius: 8px; margin: 0; min-width: 0; }
 .tidal-artist-option { display: flex; align-items: center; gap: 10px; padding: 4px 0; cursor: pointer; }
@@ -179,8 +177,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflo
   .artwork > span { font-size: 2rem; }
   .card-actions a { font-size: .75rem; padding-inline: 10px; }
   dialog { padding: 16px; }
-  #addDialog > .dialog-heading { padding: 16px 16px 0; }
-  #catalogBody { padding: 0 16px 16px; }
   #duplicatesDialog > .dialog-actions, #choiceDialog form > .dialog-actions { bottom: -16px; }
 }
 @media (min-width: 701px) and (max-width: 1000px) {
@@ -236,7 +232,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflo
 
 /* Only the integrated support controls are visible in the album sheet. */
 [data-accord-suite] #qolActionsDialog .physical-card-control{display:none}
-[data-accord-suite] .album-card:has(.qol-physical-scout)>.physical-card-control{display:none}
+[data-accord-suite] .album-card:has(.qol-physical-scout)>.physical-card-control,[data-accord-suite] .physical-only-card:has(.album-options)>.physical-card-control{display:none}
 [data-accord-suite] #qolActionsDialog .suite-supports{border-top:1px solid var(--line);margin-top:4px}
 [data-accord-suite] #qolActionsDialog .qol-art-controls{min-width:0}
 [data-accord-suite] #qolActionsDialog .qol-art-controls input{max-width:100%}

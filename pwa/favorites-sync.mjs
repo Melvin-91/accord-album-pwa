@@ -44,19 +44,22 @@ export function trackFavoriteEdits(before,next){
  }
  return [...pending.values()];
 }
-export function reconcileFavorites({localIds=[],base,localIntents=[],mergeIntents=[],remoteRecords=[],activeIds=[],deletedIds=[],revision=()=>crypto.randomUUID()}){
+export function reconcileFavorites({localIds=[],base,localIntents=[],mergeIntents=[],remoteRecords=[],activeIds=[],previousActiveIds=activeIds,deletedIds=[],revision=()=>crypto.randomUUID()}){
  const local=new Set(favoriteIds(localIds));
  const remote=new Map(favoriteRecords(remoteRecords).map(row=>[row.id,row]));
  const previous=new Map(favoriteRecords(base||[]).map(row=>[row.id,row]));
  const pending=new Map(intents(localIntents).map(row=>[row.id,row]));
- const active=new Set(favoriteIds(activeIds)),deleted=new Set(favoriteIds(deletedIds));
+ const active=new Set(favoriteIds(activeIds)),previousActive=new Set(favoriteIds(previousActiveIds)),deleted=new Set(favoriteIds(deletedIds));
  const next=new Map(remote);
  for(const id of previous.keys())if(!remote.has(id))throw Error("Registro preferiti condivisi incompleto. Ripristina l’archivio prima di sincronizzare.");
  // First migration is additive only for unknown IDs. A remote tombstone wins.
  // Older local clients may edit the local list without writing an intent.
  if(base===undefined){for(const id of local)if(!remote.has(id)&&!pending.has(id)&&active.has(id))pending.set(id,{id,wanted:true,base:null});}
  else for(const id of new Set([...local,...previous.keys()])){
-  if(!pending.has(id)&&local.has(id)!==(previous.get(id)?.wanted===true))
+  // The shared history can contain selected IDs that were not in the last synced library.
+  // Their absence from local preferences is not an edit or a removal.
+  const wasApplied=previousActive.has(id)&&previous.get(id)?.wanted===true;
+  if(!pending.has(id)&&local.has(id)!==wasApplied)
    pending.set(id,{id,wanted:local.has(id),base:previous.get(id)?.revision??null});
  }
  const write=(id,wanted)=>{

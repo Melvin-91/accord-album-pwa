@@ -15,12 +15,12 @@ export function initializePhysicalCollection({ store, report, render, confirmImp
   panel.innerHTML = `
     <div class="dialog-heading">
       <h2 id="physicalToolsTitle">Aggiungi album non presente nei servizi</h2>
-      <button type="button" class="secondary" id="closePhysicalTools">Torna al catalogo</button>
     </div>
-    <form id="physicalAddForm">
+    <button type="button" class="secondary" id="closePhysicalTools" data-command-icon="left">Torna al catalogo</button>
+    <form id="physicalAddForm" class="suite-form">
       <div class="physical-form-columns">
         <label>Artista <input name="artist" required maxlength="250" autocomplete="off" autofocus></label>
-        <label>Album <input name="title" required maxlength="250" autocomplete="off"></label>
+        <label>Titolo album <input name="title" required maxlength="250" autocomplete="off"></label>
       </div>
       <fieldset class="physical-formats">
         <legend>Formati posseduti</legend>
@@ -157,9 +157,13 @@ export function initializePhysicalCollection({ store, report, render, confirmImp
     artwork.append(initial);
     const title = document.createElement('h2');
     title.textContent = record.title;
+    title.className = 'suite-album-title';
+    title.title = record.title;
     const artist = document.createElement('p');
     artist.textContent = record.artist;
-    card.append(artwork, title, artist);
+    const metadata = document.createElement("div");
+    metadata.className = "album-metadata muted";
+    card.append(artwork, title, artist, metadata);
     decorateCard(card, { artist: record.artist, name: record.title }, flags);
     return card;
   }

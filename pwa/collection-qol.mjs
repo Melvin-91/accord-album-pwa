@@ -11,6 +11,13 @@ const validSearch = (value) => typeof value === "string"
     && catalogFields.every((key) => validCatalogText(value[key]))
     && catalogFields.some((key) => value[key].trim());
 
+export function catalogTransportFailure(error){
+ const status=Number(error?.response?.status??error?.status??String(error?.message||"").match(/\bHTTP ([45]\d\d)\b/)?.[1]);
+ if(status===429)return "Ricerca temporaneamente limitata. Riprova tra poco.";
+ if(status>=500&&status<600||["TypeError","NetworkError"].includes(error?.name))return "Ricerca temporaneamente non disponibile. Riprova più tardi.";
+ return null;
+}
+
 export function catalogSearchFields(provider, value) {
   if (typeof value !== "string") return value;
   const reference = /^(?:https:|qobuz:|tidal:|spotify:)/i.test(value) || provider === "tidal" && /^\d+$/.test(value);

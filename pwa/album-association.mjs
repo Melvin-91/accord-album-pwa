@@ -53,7 +53,8 @@ export function openPlaybackServiceDialog({ storage, album, provider, report }) 
     dialog.append(empty);
   }
   const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla"; cancel.className="secondary";
-  cancel.addEventListener("click", () => dialog.close()); dialog.append(cancel);
+  const actions = document.createElement("div"); actions.className = "suite-confirm-actions"; actions.style.gridTemplateColumns = "1fr";
+  cancel.addEventListener("click", () => dialog.close()); actions.append(cancel); dialog.append(actions);
   dialog.addEventListener("close", () => dialog.remove(), { once: true });
   document.body.append(dialog); dialog.showModal();
   return dialog;
@@ -80,7 +81,7 @@ export function openEditionChooser({ provider, load, selected, search, query = "
   const searchLabel = document.createElement("label"); searchLabel.textContent = "Artista o titolo nel catalogo";
   const searchInput = document.createElement("input"); searchInput.type = "text"; searchInput.value = query;
   searchLabel.append(searchInput);
-  const catalog = document.createElement("button"); catalog.type = "button"; catalog.textContent = "Cerca nel catalogo";
+  const catalog = document.createElement("button"); catalog.type = "button"; catalog.textContent = "Cerca album";
   const label = document.createElement("label"); label.textContent = "Link album del servizio scelto";
   const input = document.createElement("input"); input.type = "text"; input.placeholder = `Link album ${provider.toUpperCase()}`;
   label.append(input);
@@ -138,8 +139,8 @@ export function openEditionChooser({ provider, load, selected, search, query = "
         choose.addEventListener("click", () => { if (dialog.open) { dialog.close(); selected(album); } });
         row.append(title, choose);
         if (!compare.hidden) {
-          const label = document.createElement("label"); label.className = "check";
-          const check = document.createElement("input"); check.type = "checkbox"; check.checked = false;
+          const label = document.createElement("label"); label.className = "check suite-comparison-choice";
+          const check = document.createElement("input"); check.type = "checkbox"; check.checked = false; check.setAttribute("aria-label", `Confronta edizione — ${album.name}`);
           const caption = document.createElement("span"); caption.textContent = "Confronta";
           check.addEventListener("change", () => {
             const count = compared.filter(row => row.check.checked).length;

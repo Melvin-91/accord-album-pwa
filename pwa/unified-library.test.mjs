@@ -540,3 +540,55 @@ test("favorite updates preserve Scout ownership provenance and shared cancellati
  assert.deepEqual(receipts,[c]);assert.equal(a.store.state.physical[0].cd,false);
  assert.deepEqual(a.store.state.preferences.favoriteIds,[debut.id]);
 });
+
+test("automatic shared-library transaction defers at commit boundary and resumes without lost intents or early receipts",async()=>{
+ const remote=github({"library.json":createUnifiedLibrary({albums:[debut,post],deletedAlbums:[],physical:[],durations:[],migration:noLegacy,extensions:{extra:{kept:true}}})});
+ const storage=disk(),a=synchronize(storage,remote);await a.sync.sync(agree);
+ a.store.favorite(debut.id);const before=a.store.state,writes=remote.writes.length,oldLibrary=remote.document();
+ const p={id:crypto.randomUUID(),artist:debut.artist,album:debut.name,format:"CD",automatic:true};
+ let receipts=[];
+ const opts={...agree,scoutRows:[p],onScoutConfirmed:rows=>receipts=rows};
+ for(const stop of [1,2]){
+  let checks=0;
+  assert.equal(await a.sync.sync({...opts,canCommit:()=>++checks<stop}),false);
+  assert.equal(checks,stop);assert.equal(remote.writes.length,writes);assert.deepEqual(remote.document(),oldLibrary);
+  assert.equal(a.store.state,before);assert.equal(a.store.state.favoriteIntents.length,1);assert.deepEqual(receipts,[]);
+  assert.equal(storage.getItem(writePending),null);assert.equal(storage.getItem(libraryPending),null);
+ }
+ assert.equal(await a.sync.sync({...opts,canCommit:()=>true}),true);
+ assert.deepEqual(receipts,[p]);assert.deepEqual(a.store.state.physical,[cd]);assert.deepEqual(a.store.state.favoriteIntents,[]);
+ assert.deepEqual(a.store.state.preferences.favoriteIds,[debut.id]);assert.deepEqual(remote.document().extensions.extra,{kept:true});
+ const after=remote.writes.length;await a.sync.sync({...opts,canCommit:()=>true});
+ assert.equal(remote.writes.length,after);assert.deepEqual(receipts,[p]);
+});
+test("once a library PUT starts, verified local commit and receipt are completed even when automatic gate closes",async()=>{
+ let allow=true;
+ const remote=github({"library.json":createUnifiedLibrary({albums:[debut],deletedAlbums:[],physical:[],durations:[],migration:noLegacy})},{afterPut:async()=>{allow=false}});
+ const storage=disk(),a=synchronize(storage,remote);await a.sync.sync(agree);allow=true;
+ const p={id:crypto.randomUUID(),artist:debut.artist,album:debut.name,format:"CD",automatic:true};
+ let receipts=[];
+ assert.equal(await a.sync.sync({...agree,scoutRows:[p],canCommit:()=>allow,onScoutConfirmed:rows=>receipts=rows}),true);
+ assert.equal(allow,false);assert.deepEqual(receipts,[p]);assert.deepEqual(a.store.state.physical,[cd]);assert.equal(storage.getItem(writePending),null);assert.equal(storage.getItem(libraryPending),null);
+});
+
+test("unapplied favorite survives repeated unified sync, restart and album recovery",async()=>{
+ const {FAVORITES_KEY,favoriteDocument}=await import("./favorites-sync.mjs");
+ const favorite={id:post.id,wanted:true,revision:"00000000-0000-4000-8000-000000000001"};
+ const extensions={[FAVORITES_KEY]:favoriteDocument([favorite]),extra:{kept:true}};
+ const remote=github({"library.json":createUnifiedLibrary({albums:[debut],deletedAlbums:[],physical:[],durations:[],migration:noLegacy,extensions})});
+ const storage=disk(),first=synchronize(storage,remote);
+ await first.sync.sync(agree);
+ assert.deepEqual(first.store.state.preferences.favoriteIds,[]);
+ assert.deepEqual(first.store.state.favoriteBase,[favorite]);
+ assert.equal(await first.sync.favoriteSyncNeeded(),false);
+ const writes=remote.writes.length,reopened=synchronize(storage,remote);
+ await reopened.sync.sync({...agree,confirm:()=>assert.fail("No changes expected for unapplied favorite")});
+ assert.equal(remote.writes.length,writes);
+ assert.deepEqual(remote.document().extensions[FAVORITES_KEY].records,[favorite]);
+ remote.set("library.json",createUnifiedLibrary({albums:[debut,post],deletedAlbums:[],physical:[],durations:[],migration:noLegacy,extensions}));
+ await reopened.sync.sync(agree);
+ assert.deepEqual(reopened.store.state.preferences.favoriteIds,[post.id]);
+ assert.deepEqual(remote.document().extensions[FAVORITES_KEY].records,[favorite]);
+ assert.deepEqual(remote.document().extensions.extra,{kept:true});
+ assert.equal(remote.writes.length,writes);
+});

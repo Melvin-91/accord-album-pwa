@@ -1,4 +1,4 @@
-const CACHE = "accord-album-pwa-v6.5.2";
+const CACHE = "accord-album-pwa-v6.5.3";
 const FILES = [
   "./",
   "./index.html",

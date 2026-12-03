@@ -54,7 +54,7 @@ export function showEditionComparison(records, provider) {
   heading.textContent = `Confronto edizioni · ${{ spotify: "Spotify", tidal: "TIDAL", qobuz: "Qobuz" }[provider]}`;
   const note = document.createElement("p");
   note.textContent = "Le differenze sono evidenziate. I dati mancanti restano non disponibili.";
-  const table = document.createElement("table");
+  const table = document.createElement("table"); table.className = "suite-comparison-table";
   const fields = [
     ["Artista", (edition) => edition.artist],
     ["Titolo", (edition) => edition.name],
@@ -64,7 +64,7 @@ export function showEditionComparison(records, provider) {
     ["Identità catalogo", (edition) => edition.id],
   ];
   const thead = document.createElement("thead"), header = document.createElement("tr");
-  header.append(document.createElement("th"));
+  const detail = document.createElement("th"); detail.scope = "col"; detail.textContent = "Dettaglio"; header.append(detail);
   for (const [index, edition] of editions.entries()) {
     const cell = document.createElement("th");
     cell.scope = "col"; cell.textContent = edition.name;
@@ -101,7 +101,7 @@ export function showEditionComparison(records, provider) {
   }
   table.append(thead, tbody);
   const tableWrapper = document.createElement("div");
-  tableWrapper.className = "edition-comparison-table";
+  tableWrapper.className = "edition-comparison-table suite-table-scroll";
   tableWrapper.append(table);
   const close = document.createElement("button");
   close.type = "button"; close.className = "secondary"; close.setAttribute("aria-label","Chiudi"); close.setAttribute("data-command-icon","close");
