@@ -21,17 +21,56 @@ export function scoutSnapshot(data){
  return {rows,purchases:data.purchases.length,known:purchases.length,spend:purchases.reduce((sum,r)=>sum+Math.round(r.purchase_total*100),0)/100,imported_at:new Date().toISOString()};
 }
 
+export const PERSONAL_ART_KEY = "accord-qol:personal-art";
+export function readPersonalCovers(storage){
+ const raw=storage.getItem(PERSONAL_ART_KEY);
+ try{
+  const saved=raw===null?{}:JSON.parse(raw);
+  if(!saved||typeof saved!=="object"||Array.isArray(saved))throw Error();
+  return saved;
+ }catch{throw Error("Archivio copertine personali non leggibile. Nessun dato modificato.")}
+}
+export function commitPersonalCover(storage,key,expected,cover){
+ if(typeof key!=="string"||!key.includes("|"))throw Error("Album non valido.");
+ const saved=readPersonalCovers(storage),current=Object.hasOwn(saved,key)?saved[key]:null;
+ if(current!==expected)throw Error("La copertina è cambiata. Riapri la scheda prima di salvare.");
+ if(cover===current)return saved;
+ return cover===null?removePersonalCover(saved,key,storage):savePersonalCover(saved,key,cover,storage);
+}
+export function coverEditionSearch(artist,title){
+ if(typeof artist!=="string"||typeof title!=="string"||!artist.trim()||!title.trim())return null;
+ const literal=value=>'"'+value.trim().slice(0,200).replace(/[\\"]/g,"\\$&")+'"';
+ const url=new URL("https://musicbrainz.org/search");
+ url.searchParams.set("query",`release:${literal(title)} AND artist:${literal(artist)}`);
+ url.searchParams.set("type","release");
+ url.searchParams.set("method","advanced");
+ return url.href;
+}
+export async function previewPersonalCovers(files,decode=makePersonalCover){
+ const list=Array.from(files);
+ if(list.length>3||list.reduce((sum,file)=>sum+file.size,0)>18000000)throw Error("Scegli al massimo 3 immagini e 18 MB complessivi.");
+ const previews=[];
+ let rejected=0;
+ for(const [index,file] of list.entries()){
+  try{
+   const data=await decode(file);
+   if(!validPersonalCover(data))throw Error();
+   previews.push({name:String(file.name||`Immagine ${index+1}`).slice(0,100),data});
+  }catch{rejected++;}
+ }
+ return {previews,rejected};
+}
 export function savePersonalCover(covers,key,cover,storage){
  if(!validPersonalCover(cover))throw Error("Immagine non leggibile.");
  const next={...covers,[key]:cover},raw=JSON.stringify(next);
  if(raw.length>1200000)throw Error("Archivio copertine personali pieno.");
- try{storage.setItem("accord-qol:personal-art",raw)}catch{throw Error("Impossibile salvare la copertina personale. Riprova.")}
+ try{storage.setItem(PERSONAL_ART_KEY,raw)}catch{throw Error("Impossibile salvare la copertina personale. Riprova.")}
  return next;
 }
 export function removePersonalCover(covers,key,storage){
  const next={...covers};
  delete next[key];
- storage.setItem("accord-qol:personal-art",JSON.stringify(next));
+ storage.setItem(PERSONAL_ART_KEY,JSON.stringify(next));
  return next;
 }
 export function validPersonalCover(value){return typeof value==="string"&&value.length<=50000&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(value)}
@@ -39,6 +78,7 @@ export async function makePersonalCover(file){
  if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>10000000)throw Error("Scegli JPEG, PNG o WebP fino a 10 MB.");
  const url=URL.createObjectURL(file),image=new Image();
  try{await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=()=>reject(Error("Immagine non leggibile."));image.src=url});
+ if(!image.naturalWidth||!image.naturalHeight||image.naturalWidth*image.naturalHeight>25000000)throw Error("Immagine troppo grande o non leggibile.");
  const canvas=document.createElement("canvas"),side=160;canvas.width=canvas.height=side;const ctx=canvas.getContext("2d");ctx.fillStyle="#15191e";ctx.fillRect(0,0,side,side);const scale=Math.min(side/image.width,side/image.height);ctx.drawImage(image,(side-image.width*scale)/2,(side-image.height*scale)/2,image.width*scale,image.height*scale);const data=canvas.toDataURL("image/jpeg",.7);if(!validPersonalCover(data))throw Error("Immagine troppo grande.");return data}finally{URL.revokeObjectURL(url)}
 }
 export function personalCards(rows,covers={}){

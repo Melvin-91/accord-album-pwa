@@ -180,6 +180,37 @@ test("failure saving provenance rolls back the duration without mutating album d
   assert.equal(disk.getItem(COMPLETION_PROVENANCE_KEY), null);
 });
 
+test("Album manual duration saves local provenance and never overwrites a known value", () => {
+  const saved = album(undefined, { notes: "Intatte", rating: 5 });
+  const disk = local([saved]);
+  const original = disk.getItem(COLLECTION_KEY);
+  const store = createCollectionStore(disk);
+  assert.equal(store.saveManualDuration(saved, "47", "03"), true);
+  assert.equal(store.saveManualDuration(saved, "12", "15"), false);
+  assert.equal(store.saveMissingDuration(saved, 800000), false);
+  const reopened = createCollectionStore(disk), duration = reopened.durations()[saved.id];
+  assert.equal(duration, 2823000);
+  assert.match(durationProvenanceText(disk, saved, duration), /47:03.*\nFonte: inserimento manuale/);
+  assert.equal(disk.getItem(COLLECTION_KEY), original);
+});
+
+test("Album manual duration rejects invalid fields and respects identity and storage conflicts", () => {
+  const saved = album();
+  const disk = local([saved]);
+  const store = createCollectionStore(disk);
+  for (const [minutes, seconds] of [["", ""], ["-1", "30"], ["2.5", "0"], ["1e2", "0"], ["1", "60"], ["1440", "1"], ["1441", "0"]]) {
+    assert.throws(() => store.saveManualDuration(saved, minutes, seconds), /Inserisci|Usa/);
+  }
+  assert.deepEqual(store.durations(), {});
+  store.update(saved.id, { name: "Edizione diversa" });
+  assert.throws(() => store.saveManualDuration(saved, "10", "0"), /cambiato/);
+  const changed = store.state.albums[0];
+  const second = createCollectionStore(disk);
+  assert.equal(second.saveManualDuration(changed, "", "59"), true);
+  assert.equal(store.saveManualDuration(changed, "10", "0"), false);
+  assert.equal(store.durations()[saved.id], 59000);
+});
+
 function github(records, { failPut = false, putReply, mutateBeforePut, coverArchive, deletedAlbums = [], deletionHistory = true, durations = null } = {}) {
   const writes = [], reads = [], committed = new Map();
   const request = async (url, options = {}) => {
@@ -273,6 +304,81 @@ test("local mutations preserve hidden data and reviews, reject stale storage and
   full.setItem = () => { throw new Error("Quota exceeded"); };
   assert.throws(() => failing.update(saved.id, { rating: 5 }), /Quota/);
   assert.equal(failing.state.albums[0].rating, null);
+});
+test("Album metadata editor saves only its fields, once, and persists the normalized result", () => {
+  const saved = album(undefined, { genres: ["Metal", "Prog"], primary_genre: "Prog", notes: "Old note",
+    tags: ["Old"], collections: ["A"], cover_sha256: "a".repeat(64), rating: 4.5, status: "liked" });
+  const other = album("tidal:123");
+  const disk = local([saved, other], [saved, other], { favorites: [saved.id], activity: { unrelated: true } });
+  const set = disk.setItem.bind(disk);
+  let writes = 0;
+  disk.setItem = (...args) => { writes++; set(...args); };
+  const store = createCollectionStore(disk);
+  const snapshot = store.metadataSnapshot(saved.id);
+  assert.equal(store.updateMetadata(snapshot, { genres: [" Mëtal ", "mëtal", "Rock"], primary_genre: "rock",
+    notes: "Riga 1\nRiga 2", tags: ["Live, 1996", "live, 1996"], collections: [" Da riascoltare "] }), true);
+  assert.equal(writes, 1);
+  const reloaded = createCollectionStore(disk).state;
+  assert.deepEqual(reloaded.albums, [{ ...saved, genres: ["Mëtal", "Rock"], primary_genre: "Rock",
+    notes: "Riga 1\nRiga 2", tags: ["Live, 1996"], collections: ["Da riascoltare"] }, other]);
+  assert.deepEqual(reloaded.activity, { unrelated: true });
+  assert.deepEqual(reloaded.base, [saved, other]);
+});
+test("Album metadata editor keeps no-op changes out of storage and can remove a genre including the last one", () => {
+  const saved = album(undefined, { genres: ["Metal", "Prog"], primary_genre: "Metal" });
+  const disk = local([saved]);
+  const store = createCollectionStore(disk);
+  const before = disk.getItem(COLLECTION_KEY);
+  const old = store.metadataSnapshot(saved.id);
+  assert.equal(store.updateMetadata(old, { genres: [" Metal  ", "Prog", "mETAL"], primary_genre: "metal", notes: "" }), false);
+  assert.equal(disk.getItem(COLLECTION_KEY), before);
+  assert.equal(store.updateMetadata(old, { genres: ["Prog"] }), true);
+  assert.equal(store.state.albums[0].primary_genre, "Prog");
+  assert.equal(store.updateMetadata(store.metadataSnapshot(saved.id), { genres: [] }), true);
+  assert.deepEqual(store.state.albums[0].genres, []);
+  assert.equal(store.state.albums[0].primary_genre, "");
+});
+test("Album metadata editor preserves edits to unrelated fields and rejects overlapping changes", () => {
+  const saved = album(undefined, { genres: ["Metal", "Prog"], primary_genre: "Metal", notes: "Original" });
+  const disk = local([saved]);
+  const store = createCollectionStore(disk);
+  const old = store.metadataSnapshot(saved.id);
+  store.update(saved.id, { rating: 5, tags: ["Concurrent tag"] });
+  assert.equal(store.updateMetadata(old, { notes: "Edited" }), true);
+  assert.equal(store.state.albums[0].rating, 5);
+  assert.deepEqual(store.state.albums[0].tags, ["Concurrent tag"]);
+  assert.throws(() => store.updateMetadata(old, { notes: "Would overwrite" }), /cambiate/);
+  const genresDraft = store.metadataSnapshot(saved.id);
+  store.update(saved.id, { primary_genre: "Prog" });
+  assert.throws(() => store.updateMetadata(genresDraft, { genres: ["Metal", "Prog", "Rock"] }), /cambiate/);
+  assert.equal(store.state.albums[0].notes, "Edited");
+});
+test("Album metadata editor rejects malformed, identity, removed, concurrent-storage and failed writes", () => {
+  const saved = album(undefined, { notes: "Original" });
+  const disk = local([saved]);
+  const store = createCollectionStore(disk);
+  const draft = store.metadataSnapshot(saved.id);
+  const before = disk.getItem(COLLECTION_KEY);
+  assert.throws(() => store.updateMetadata(draft, { name: "Different identity" }), /non valida/);
+  assert.throws(() => store.updateMetadata(draft, { genres: Array.from({ length: 21 }, (_, i) => `G ${i}`) }), /20 generi/);
+  assert.throws(() => store.updateMetadata(draft, { primary_genre: "Missing" }), /assegnato/);
+  assert.equal(disk.getItem(COLLECTION_KEY), before);
+  store.update(saved.id, { name: "Changed title" });
+  assert.throws(() => store.updateMetadata(draft, { notes: "Do not save" }), /Riapri/);
+  const removed = store.metadataSnapshot(saved.id);
+  store.remove([saved.id]);
+  assert.throws(() => store.updateMetadata(removed, { notes: "Do not restore" }), /Riapri/);
+  const staleDisk = local([saved]);
+  const stale = createCollectionStore(staleDisk);
+  const staleDraft = stale.metadataSnapshot(saved.id);
+  createCollectionStore(staleDisk).update(saved.id, { notes: "Other tab" });
+  assert.throws(() => stale.updateMetadata(staleDraft, { notes: "Do not overwrite" }), /altra scheda/);
+  const full = local([saved]);
+  const failing = createCollectionStore(full);
+  const previous = failing.metadataSnapshot(saved.id);
+  full.setItem = () => { throw new Error("Quota exceeded"); };
+  assert.throws(() => failing.updateMetadata(previous, { notes: "Not committed" }), /Quota/);
+  assert.equal(failing.state.albums[0].notes, "Original");
 });
 test("duration reads preserve existing values and refuse a changed or removed album", () => {
   const saved = album(), disk = local([saved]), store = createCollectionStore(disk);
@@ -1478,7 +1584,7 @@ test("the collection exposes exactly the canonical listening states", () => {
 test("the active shell contains only collection workflows and precaches its complete module graph", () => {
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   const html = read("index.html"), app = read("collection-app.mjs"), sw = read("sw.js");
-  assert.match(html, /collection-app\.mjs\?v=72/);
+  assert.match(html, /collection-app\.mjs\?v=73/);
   assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=22">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/physical-collection\.css\?v=3">/);
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
@@ -1542,9 +1648,9 @@ test("TIDAL redirect control is visible and changed modules use fresh precache U
   assert.match(html, /id="copyRedirectUri"/);
   assert.ok(app.includes('$("redirectField").hidden = provider === "qobuz"'));
   assert.ok(app.includes('new URL("./", location.href).href'));
-  assert.ok(html.includes("collection-app.mjs?v=72"));
+  assert.ok(html.includes("collection-app.mjs?v=73"));
   assert.ok(app.includes("collection-services.mjs?v=22"));
-  for (const resource of ["collection-app.mjs?v=72","collection-services.mjs?v=22"]) assert.ok(sw.includes(resource));
+  for (const resource of ["collection-app.mjs?v=73","collection-services.mjs?v=22"]) assert.ok(sw.includes(resource));
 });
 test("confirming Dragonlord folds both physical formats into its existing streaming card", () => {
   const saved = album("tidal:42", {artist:"Domine", name:"Dragonlord (Tales of the Noble Steel)"});
