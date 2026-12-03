@@ -37,6 +37,49 @@ test("personal cover save is atomic, validated and bounded",()=>{
  assert.equal(old["artist|album"],undefined);
 });
 
+import {commitPersonalCover,coverEditionSearch,previewPersonalCovers,readPersonalCovers,PERSONAL_ART_KEY} from "./album-qol-v2.mjs";
+test("cover manager stores only the chosen local image and protects concurrent entries",()=>{
+ const first="data:image/jpeg;base64,/9j/AA==", fresh="data:image/jpeg;base64,/9j/AQ==";
+ let raw=JSON.stringify({"artist|album":first}),writes=0;
+ const storage={getItem(key){assert.equal(key,PERSONAL_ART_KEY);return raw;},setItem(key,value){assert.equal(key,PERSONAL_ART_KEY);raw=value;writes++;}};
+ const opened=readPersonalCovers(storage);
+ raw=JSON.stringify({...opened,"other|album":first});
+ assert.throws(()=>commitPersonalCover(storage,"artist|album",opened["artist|album"],"https://example.test/cover.jpg"),/non leggibile/);
+ assert.equal(writes,0);
+ assert.deepEqual(commitPersonalCover(storage,"artist|album",opened["artist|album"],fresh),{"artist|album":fresh,"other|album":first});
+ assert.equal(writes,1);
+ assert.throws(()=>commitPersonalCover(storage,"artist|album",opened["artist|album"],null),/cambiata/);
+ assert.deepEqual(commitPersonalCover(storage,"artist|album",fresh,null),{"other|album":first});
+ assert.deepEqual(commitPersonalCover(storage,"artist|album",null,null),{"other|album":first});
+ assert.equal(writes,2);
+ raw="{broken";
+ assert.throws(()=>commitPersonalCover(storage,"artist|album",null,first),/Nessun dato modificato/);
+ assert.equal(raw,"{broken"); assert.equal(writes,2);
+});
+
+test("cover previews are bounded, skip invalid files and do not persist",async()=>{
+ const a={name:"Prima.png",size:9}, b={name:"Seconda.webp",size:16};
+ const picture="data:image/jpeg;base64,/9j/AA==";
+ let decoded=0;
+ const result=await previewPersonalCovers([a,b],async (file)=>{decoded++;if(file===b)throw Error("malformed image");return picture;});
+ assert.deepEqual(result,{previews:[{name:"Prima.png",data:picture}],rejected:1});
+ assert.equal(decoded,2);
+ await assert.rejects(previewPersonalCovers([a,a,a,a],async()=>{decoded++;return picture;}),/3 immagini/);
+ await assert.rejects(previewPersonalCovers([{...a,size:10000000},{...b,size:9000000}],async()=>{decoded++;return picture;}),/18 MB/);
+ assert.equal(decoded,2);
+});
+
+test("cover catalog link uses a fixed MusicBrainz destination and escapes album text",()=>{
+ const url=new URL(coverEditionSearch('Artista & Co','Titolo "Speciale"'));
+ assert.equal(url.origin,"https://musicbrainz.org");
+ assert.equal(url.pathname,"/search");
+ assert.deepEqual([...url.searchParams.keys()], ["query","type","method"]);
+ assert.equal(url.searchParams.get("type"),"release");
+ assert.equal(url.searchParams.get("method"),"advanced");
+ assert.equal(url.searchParams.get("query"),'release:"Titolo \\"Speciale\\"" AND artist:"Artista & Co"');
+ assert.equal(coverEditionSearch("", "Titolo"),null);
+});
+
 test("Scout backup counts explicit zero prices as known, not missing or invalid values",()=>{
  const prices=[0,12.34,undefined,null,-1,"5",1.01,NaN,Infinity];
  const data={format:"music-wishlist-personal-backup",version:1,wishlist:[],purchases:prices.map((purchase_total,i)=>({artist:"Fixture",album:"Record "+i,format:i%2?"CD":"Vinyl",purchase_total}))};

@@ -4,7 +4,7 @@ import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntent
 import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
-import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=18";
+import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=19";
 import { createCollectionSync } from "./collection-sync.mjs?v=13";
 import { configureMusicAppLink, openAssociatedEditionDialog, selectedMusicEdition, setTidalAlbumLinkResolver,
   webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=8";
@@ -20,7 +20,8 @@ import { PHYSICAL_KEY, physicalKey } from "./physical-collection.mjs?v=2";
 import { RECENT_CATALOG_SEARCHES, recentCatalogSearches, rememberCatalogSearch, clearCatalogSearches, catalogSearchCorrections,
   collectionRows, collectionGenres, collectionAnomalies, catalogSearchFields, catalogSearchInput, catalogTransportFailure } from "./collection-qol.mjs?v=6";
 
-import {sortRows,collectionStats,listeningCandidates,importIntent,scoutIdentity,scoutSnapshot,validPersonalCover,makePersonalCover,savePersonalCover,removePersonalCover,personalCards,readScoutPersonal} from "./album-qol-v2.mjs?v=4";
+import {sortRows,collectionStats,listeningCandidates,importIntent,scoutIdentity,scoutSnapshot,validPersonalCover,
+  PERSONAL_ART_KEY,readPersonalCovers,commitPersonalCover,previewPersonalCovers,coverEditionSearch,personalCards,readScoutPersonal} from "./album-qol-v2.mjs?v=5";
 installCommandIcons(document);
 installSelectWheelGuard(document);
 
@@ -498,6 +499,328 @@ const coverObserver = new IntersectionObserver((entries) => {
     }).catch((error) => report(error.message, true));
   }
 }, { rootMargin: "200px" });
+function editAlbumCover(card, artist, title, trigger) {
+  if (busy || !store || document.getElementById("albumCoverDialog")) return;
+  const openedStore = store, key = scoutIdentity(artist, title);
+  let expected;
+  try {
+    const saved = readPersonalCovers(localStorage);
+    expected = Object.hasOwn(saved, key) ? saved[key] : null;
+  } catch (error) { report(error.message, true); return; }
+  const dialog = node("dialog", "", { id: "albumCoverDialog" });
+  const form = node("form", "", { id: "albumCoverForm", class: "suite-form" });
+  const feedback = node("p", "", { class: "suite-catalog-feedback", hidden: "" });
+  const input = node("input", "", { type: "file", accept: "image/jpeg,image/png,image/webp", multiple: "" });
+  const label = node("label", "Scegli fino a 3 immagini personali"); label.append(input);
+  const previews = node("div", "", { class: "suite-form", role: "group", "aria-label": "Anteprime personali" });
+  const ownedUrls = new Set(), candidateUrls = new Set();
+  function previewImage(data, alt, candidate = false) {
+    const bytes = Uint8Array.from(atob(data.split(",")[1]), (value) => value.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+    ownedUrls.add(url);
+    if (candidate) candidateUrls.add(url);
+    return node("img", "", { src: url, alt, width: "144", height: "144" });
+  }
+  const original = card.querySelector(".artwork img:not(.qol-personal-art)");
+  const source = original?.currentSrc;
+  form.append(node("p", `${artist} · ${title}`), node("h3", "Copertina del catalogo"));
+  // Reuse only artwork already loaded for this card. Never copy or archive a provider image.
+  if (original?.naturalWidth && (trustedCoverUrl(source) || (source?.startsWith("blob:") && [...urls.values()].includes(source)))) {
+    form.append(node("img", "", { src: source, width: "144", alt: "Anteprima della copertina del catalogo", referrerpolicy: "no-referrer" }));
+  } else form.append(node("p", "Nessuna anteprima del catalogo disponibile qui.", { class: "muted" }));
+  form.append(node("h3", "Copertina personale"));
+  if (validPersonalCover(expected)) form.append(previewImage(expected, "Copertina personale in uso"));
+  else form.append(node("p", "Nessuna copertina personale impostata.", { class: "muted" }));
+  const search = coverEditionSearch(artist, title);
+  if (search) {
+    form.append(node("a", "Cerca l’edizione su MusicBrainz", { href: search, target: "_blank", rel: "noopener noreferrer",
+      class: "secondary", "aria-describedby": "albumCoverSearchNote" }),
+    node("p", "Si apre il sito MusicBrainz con artista e titolo. Le immagini del catalogo non vengono importate in Accord.",
+      { id: "albumCoverSearchNote", class: "muted" }));
+  }
+  const restore = node("button", "Ripristina copertina originale", { type: "button", class: "secondary" });
+  if (validPersonalCover(expected)) form.append(restore);
+  form.append(label, previews, feedback);
+  const back = node("button", "Indietro", { type: "button", class: "secondary" });
+  const save = node("button", "Usa la selezionata", { type: "submit", class: "primary-action", form: form.id });
+  const footer = node("div", "", { class: "dialog-actions" }); footer.append(back, save);
+  const parent = $("qolActionsDialog");
+  let selected = null, loading = false, confirming = false, version = 0, closeParent = false, savedMessage = "";
+  const updateControls = () => { input.disabled = loading || confirming; restore.disabled = loading || confirming; save.disabled = !selected || loading || confirming; };
+  updateControls();
+  input.addEventListener("change", async () => {
+    if (loading || confirming || !input.files?.length) return;
+    const files = [...input.files], current = ++version;
+    input.value = ""; selected = null; previews.replaceChildren();
+    for (const url of candidateUrls) { URL.revokeObjectURL(url); ownedUrls.delete(url); }
+    candidateUrls.clear(); loading = true; updateControls();
+    suiteFeedback(feedback, "Preparo le anteprime…");
+    try {
+      const { previews: ready, rejected } = await previewPersonalCovers(files);
+      if (!dialog.open || version !== current) return;
+      for (const [index, item] of ready.entries()) {
+        const radio = node("input", "", { type: "radio", name: "cover-preview", "aria-label": `Scegli ${item.name}, anteprima ${index + 1}` });
+        radio.addEventListener("change", () => { selected = item.data; updateControls(); });
+        const row = node("label", ""); row.append(radio, previewImage(item.data, `Anteprima di ${item.name}`, true), node("span", item.name));
+        previews.append(row);
+      }
+      suiteFeedback(feedback, ready.length ? `Scegli l’anteprima da usare.${rejected ? ` Immagini ignorate: ${rejected}.` : ""}`
+        : "Nessuna immagine leggibile. Usa JPEG, PNG o WebP fino a 10 MB per file.", ready.length ? "info" : "error");
+    } catch (error) { if (dialog.open && version === current) suiteFeedback(feedback, error.message, "error"); }
+    finally { if (dialog.open && version === current) { loading = false; updateControls(); } }
+  });
+  async function apply(cover, confirmation, message) {
+    if (confirming || loading || !dialog.open) return;
+    confirming = true; updateControls();
+    try {
+      if (!await suiteConfirm(confirmation)) return;
+      if (!dialog.open || busy || store !== openedStore || !card.isConnected) throw Error("La raccolta è cambiata. Riapri la scheda prima di continuare.");
+      openedStore.assertCurrent();
+      personalArt = commitPersonalCover(localStorage, key, expected, cover);
+      savedMessage = message; dialog.close();
+    } catch (error) { suiteFeedback(feedback, error.message, "error"); }
+    finally { confirming = false; if (dialog.open) updateControls(); }
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (selected) void apply(selected, "Confermi di poter utilizzare e condividere questa immagine personale?",
+      "Copertina personale salvata su questo dispositivo.");
+  });
+  restore.addEventListener("click", () => void apply(null, "Rimuovere la copertina personale e mostrare quella del catalogo, se disponibile?",
+    "Copertina personale rimossa."));
+  async function dismiss(toList) {
+    if (confirming || !dialog.open) return;
+    if (selected) {
+      confirming = true; updateControls();
+      try { if (!await suiteConfirm("La copertina selezionata non verrà salvata.", {
+        title: "Scartare la selezione?", accept: "Scarta", cancel: "Continua modifica" })) return; }
+      finally { confirming = false; if (dialog.open) updateControls(); }
+    }
+    closeParent = toList; dialog.close();
+  }
+  back.addEventListener("click", () => void dismiss(false));
+  dialog.addEventListener("cancel", (event) => { event.preventDefault(); void dismiss(false); });
+  document.body.append(dialog);
+  const opened = suiteInformation("Copertina", [form], { dialog, returnFocus: trigger });
+  const close = dialog.querySelector(".dialog-heading button");
+  close?.addEventListener("click", (event) => { event.stopImmediatePropagation(); void dismiss(true); }, { capture: true });
+  dialog.append(footer); close?.focus({ preventScroll: true });
+  const cleanup = () => { version++; ownedUrls.forEach((url) => URL.revokeObjectURL(url)); dialog.remove(); };
+  void opened.then(() => {
+    cleanup();
+    if (closeParent && parent.open) parent.close();
+    if (savedMessage) { render(); report(savedMessage); }
+  }).catch((error) => { cleanup(); report(error.message, true); });
+}
+function editAlbumMetadata(id, trigger) {
+  // This child dialog is owned by the editor and removed on close.
+  if (busy || !store || document.getElementById("albumMetadataDialog")) return;
+  const openedStore = store;
+  let snapshot;
+  try { snapshot = openedStore.metadataSnapshot(id); }
+  catch (error) { report(error.message, true); return; }
+  const album = snapshot.album;
+  const dialog = node("dialog", "", { id: "albumMetadataDialog" });
+  const form = node("form", "", { id: "albumMetadataForm", class: "suite-form" });
+  const feedback = node("p", "", { class: "suite-catalog-feedback", hidden: "" });
+  const genresHeading = node("h3", "Generi");
+  const genresList = node("div", "", { class: "dialog-actions", role: "group", "aria-label": "Generi assegnati" });
+  const emptyGenres = node("p", "Nessun genere assegnato.", { class: "muted" });
+  const withLabel = (label, input) => {
+    const wrapper = node("label", label);
+    wrapper.append(input);
+    return wrapper;
+  };
+  let genres = [...album.genres];
+  let primary = album.primary_genre || genres[0] || "";
+  const genreSelect = node("select");
+  const primarySelect = node("select");
+  const newGenre = node("input", "", { type: "text", maxlength: "80", autocomplete: "off" });
+  const addGenre = node("button", "Aggiungi genere", { type: "button", class: "secondary" });
+  const knownGenres = collectionGenres(openedStore.state.albums).map(([, label]) => label);
+  const key = (label) => label.toLocaleLowerCase();
+  function refreshGenres() {
+    emptyGenres.hidden = Boolean(genres.length);
+    genresList.replaceChildren(...genres.map((genre) => {
+      const remove = node("button", genre + " ×", { type: "button", class: "secondary", "aria-label": `Rimuovi genere ${genre}` });
+      remove.addEventListener("click", () => {
+        genres = genres.filter((value) => value !== genre);
+        if (primary === genre) primary = genres[0] || "";
+        refreshGenres();
+        const nextControl = genresList.querySelector("button") || newGenre;
+        nextControl.focus({ preventScroll: true });
+      });
+      return remove;
+    }));
+    genreSelect.replaceChildren(node("option", "Scegli un genere", { value: "" }),
+      ...knownGenres.filter((label) => !genres.some((value) => key(value) === key(label)))
+        .map((label) => node("option", label, { value: label })));
+    primarySelect.replaceChildren(...(genres.length ? genres : [""])
+      .map((label) => node("option", label || "Nessun genere", { value: label })));
+    primarySelect.value = primary;
+    primarySelect.disabled = !genres.length;
+  }
+  function appendGenre(raw) {
+    const genre = raw.trim().replace(/\s+/g, " ");
+    if (!genre) return false;
+    if (genres.some((value) => key(value) === key(genre))) {
+      suiteFeedback(feedback, "Questo genere è già assegnato all’album.", "error");
+      return false;
+    }
+    if (genres.length >= 20 || genre.length > 80) {
+      suiteFeedback(feedback, "Puoi assegnare fino a 20 generi, ciascuno di massimo 80 caratteri.", "error");
+      return false;
+    }
+    genres.push(genre);
+    if (!primary) primary = genre;
+    refreshGenres();
+    suiteFeedback(feedback, "Genere aggiunto alla bozza.");
+    return true;
+  }
+  genreSelect.addEventListener("change", () => {
+    if (genreSelect.value) appendGenre(genreSelect.value);
+    genreSelect.value = "";
+  });
+  primarySelect.addEventListener("change", () => { primary = primarySelect.value; });
+  addGenre.addEventListener("click", () => {
+    if (appendGenre(newGenre.value)) newGenre.value = "";
+    newGenre.focus({ preventScroll: true });
+  });
+  newGenre.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); addGenre.click(); }
+  });
+  const textarea = (value, rows, attributes = {}) => {
+    const input = node("textarea", "", { rows: String(rows), ...attributes });
+    input.value = value;
+    return input;
+  };
+  const tags = textarea(album.tags.join("\n"), 2);
+  const collections = textarea(album.collections.join("\n"), 2);
+  const notes = textarea(album.notes || "", 4, { maxlength: "100000" });
+  const entries = (value) => value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const values = () => ({ genres: [...genres], primary_genre: primary, tags: entries(tags.value),
+    collections: entries(collections.value), notes: notes.value });
+  const initial = JSON.stringify(values());
+  const actionsDialog = $("qolActionsDialog");
+  let dismissing = false, goToAlbumList = false, savedMessage = "";
+  async function dismiss(toList) {
+    if (dismissing) return;
+    dismissing = true;
+    try {
+      if ((JSON.stringify(values()) !== initial || newGenre.value.trim()) && !await suiteConfirm(
+        "Le modifiche non salvate andranno perse.", { title: "Scartare le modifiche?", accept: "Scarta", cancel: "Continua modifica" })) return;
+      goToAlbumList = toList;
+      if (dialog.open) dialog.close();
+    } finally { dismissing = false; }
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (dismissing) return;
+    try {
+      if (busy || store !== openedStore) throw new Error("Raccolta cambiata o occupata. Riapri la scheda prima di salvare.");
+      if (newGenre.value.trim()) { newGenre.focus(); throw new Error("Aggiungi il nuovo genere o svuota il campo prima di salvare."); }
+      const written = openedStore.updateMetadata(snapshot, values());
+      savedMessage = written ? "Modifiche salvate sul dispositivo. Sincronizza per aggiornare la raccolta condivisa." : "Nessuna modifica da salvare.";
+      goToAlbumList = written;
+      dialog.close();
+    } catch (error) { suiteFeedback(feedback, error.message, "error"); }
+  });
+  form.append(node("p", `${album.artist} · ${album.name}`), genresHeading, emptyGenres, genresList,
+    withLabel("Aggiungi un genere esistente", genreSelect), withLabel("Nuovo genere", newGenre), addGenre,
+    withLabel("Genere principale", primarySelect), withLabel("Note", notes), withLabel("Tag (uno per riga)", tags),
+    withLabel("Collezioni (una per riga)", collections), feedback);
+  refreshGenres();
+  dialog.addEventListener("cancel", (event) => { event.preventDefault(); void dismiss(false); });
+  document.body.append(dialog);
+  const opened = suiteInformation("Modifica informazioni", [form], { dialog, returnFocus: trigger });
+  const close = dialog.querySelector(".dialog-heading button");
+  if (close) close.addEventListener("click", (event) => { event.stopImmediatePropagation(); void dismiss(true); }, { capture: true });
+  const back = node("button", "Indietro", { type: "button", class: "secondary" });
+  back.addEventListener("click", () => void dismiss(false));
+  const save = node("button", "Salva", { type: "submit", form: form.id, class: "primary-action" });
+  const footer = node("div", "", { class: "dialog-actions" }); footer.append(back, save); dialog.append(footer);
+  close?.focus({ preventScroll: true });
+  void opened.then(() => {
+    dialog.remove();
+    if (goToAlbumList && actionsDialog.open) {
+      actionsDialog.addEventListener("close", () => {
+        const card = [...$("albumList").children].find((item) => item.dataset.id === id);
+        if (!document.querySelector("dialog[open]")) (card?.querySelector(".album-options>summary") || $("search"))?.focus({ preventScroll: true });
+      }, { once: true });
+      actionsDialog.close();
+    }
+    if (savedMessage) report(savedMessage);
+  }).catch((error) => { dialog.remove(); report(error.message, true); });
+}
+function editAlbumDuration(id, trigger) {
+  if (busy || !store || document.getElementById("albumDurationDialog")) return;
+  const openedStore = store;
+  let snapshot;
+  try {
+    snapshot = openedStore.metadataSnapshot(id);
+    if (Object.hasOwn(openedStore.durations(), id)) { report("La durata è già presente. Non è stata modificata."); return; }
+  } catch (error) { report(error.message, true); return; }
+  const { album } = snapshot;
+  const parent = $("qolActionsDialog"), dialog = node("dialog", "", { id: "albumDurationDialog" });
+  const form = node("form", "", { id: "albumDurationForm", class: "suite-form" });
+  const fields = [
+    ["Minuti", node("input", "", { type: "text", inputmode: "numeric", maxlength: "4", autocomplete: "off" })],
+    ["Secondi", node("input", "", { type: "text", inputmode: "numeric", maxlength: "2", autocomplete: "off" })],
+  ];
+  const feedback = node("p", "", { class: "suite-catalog-feedback", hidden: "" });
+  form.append(node("p", `${album.artist} · ${album.name}`));
+  for (const [text, input] of fields) { const label = node("label", text); label.append(input); form.append(label); }
+  form.append(node("p", "Inserisci la durata totale dell’album. Non verranno contattati servizi musicali.", { class: "muted" }), feedback);
+  const back = node("button", "Indietro", { type: "button", class: "secondary" });
+  const save = node("button", "Salva", { type: "submit", form: form.id, class: "primary-action" });
+  const footer = node("div", "", { class: "dialog-actions" }); footer.append(back, save);
+  let confirming = false, closeParent = false, written = false;
+  async function dismiss(toList) {
+    if (confirming || !dialog.open) return;
+    if (fields.some(([, input]) => input.value.trim())) {
+      confirming = true;
+      try { if (!await suiteConfirm("La durata inserita non verrà salvata.", {
+        title: "Scartare la durata?", accept: "Scarta", cancel: "Continua modifica" })) return; }
+      finally { confirming = false; }
+    }
+    closeParent = toList; dialog.close();
+  }
+  back.addEventListener("click", () => void dismiss(false));
+  dialog.addEventListener("cancel", (event) => { event.preventDefault(); void dismiss(false); });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (confirming) return;
+    try {
+      if (busy || store !== openedStore || store.state.syncOwner !== snapshot.syncOwner || store.state.libraryOwner !== snapshot.libraryOwner) {
+        throw Error("Raccolta cambiata o occupata. Riapri la scheda prima di salvare.");
+      }
+      if (!openedStore.saveManualDuration(album, fields[0][1].value, fields[1][1].value)) {
+        throw Error("La durata è già presente. Non è stata modificata.");
+      }
+      written = true; closeParent = true; dialog.close();
+    } catch (error) { suiteFeedback(feedback, error.message, "error"); }
+  });
+  document.body.append(dialog);
+  const opened = suiteInformation("Inserisci durata", [form], { dialog, returnFocus: trigger });
+  const close = dialog.querySelector(".dialog-heading button");
+  close?.addEventListener("click", (event) => { event.stopImmediatePropagation(); void dismiss(true); }, { capture: true });
+  dialog.append(footer); close?.focus({ preventScroll: true });
+  void opened.then(() => {
+    dialog.remove();
+    if (closeParent && parent.open) {
+      parent.addEventListener("close", () => {
+        const card = [...$("albumList").children].find((item) => item.dataset.id === id);
+        if (!document.querySelector("dialog[open]")) (card?.querySelector(".album-options>summary") || $("search"))?.focus({ preventScroll: true });
+      }, { once: true });
+      parent.close();
+    }
+    if (written) {
+      try { renderDurationFailures(); }
+      catch { report("Durata salvata sul dispositivo. L’elenco dei tentativi non è stato aggiornato.", true); return; }
+      report("Durata salvata sul dispositivo. Sincronizza per aggiornare la raccolta condivisa.");
+    }
+  }).catch((error) => { dialog.remove(); report(error.message, true); });
+}
 function albumCard(album, favorite, duration) {
   const card = node("article", "", { class: "album-card", "data-id": album.id });
   const artwork = node("div", "", { class: "artwork" });
@@ -552,6 +875,14 @@ function albumCard(album, favorite, duration) {
     }
   });
   controls.append(statusLabel, ratingLabel); options.append(controls);
+  const edit = node("button", "Modifica informazioni", { type: "button", class: "secondary", "aria-haspopup": "dialog" });
+  edit.addEventListener("click", () => editAlbumMetadata(album.id, edit));
+  options.append(edit);
+  if (!duration) {
+    const addDuration = node("button", "Inserisci durata", { type: "button", class: "secondary", "aria-haspopup": "dialog" });
+    addDuration.addEventListener("click", () => editAlbumDuration(album.id, addDuration));
+    options.append(addDuration);
+  }
   const footer = node("div", "", { class: "card-actions" }), target = musicService();
   let playback = null;
   try { playback = selectedMusicEdition(localStorage, album, target); }
@@ -595,7 +926,7 @@ function albumCard(album, favorite, duration) {
     } catch (error) { report(error.message, true); }
   });
   management.append(openWith);remove.textContent="Rimuovi album";remove.classList.add("suite-danger");const danger=node("div","",{class:"suite-album-menu-group"});danger.append(remove);options.append(danger);footer.append(favoriteButton, open); card.append(footer, options);
-  options.querySelector("summary").addEventListener("click",event=>{event.preventDefault();if(busy||$("qolActionsDialog").open||qolActionsOrigin)return;closeAlbumOptions();const mosaic=$("qolView").value==="mosaic";qolActionsOrigin={options,id:album.id,footer:mosaic?footer:null,card};options.querySelector("summary").focus({preventScroll:true});$("actionFeedback").hidden=true;$("qolActionsTitle").textContent=album.name;$("qolActionsBody").replaceChildren(...(mosaic?[footer]:[]),...[...options.children].slice(1));const body=$("qolActionsBody");const supports=supportPanel(album.artist,album.name);body.insertBefore(supports,body.querySelector(".suite-album-menu-group"));const cover=body.querySelector(".qol-art-controls");if(cover&&!cover.parentElement.matches("details")){const d=node("details","",{class:"filter-disclosure suite-album-menu-group"});d.append(node("summary","Copertina personale"),cover);body.insertBefore(d,danger)}body.append(danger);$("qolActionsDialog").showModal()});
+  options.querySelector("summary").addEventListener("click",event=>{event.preventDefault();if(busy||$("qolActionsDialog").open||qolActionsOrigin)return;closeAlbumOptions();const mosaic=$("qolView").value==="mosaic";qolActionsOrigin={options,id:album.id,footer:mosaic?footer:null,card};options.querySelector("summary").focus({preventScroll:true});$("actionFeedback").hidden=true;$("qolActionsTitle").textContent=album.name;$("qolActionsBody").replaceChildren(...(mosaic?[footer]:[]),...[...options.children].slice(1));const body=$("qolActionsBody");const supports=supportPanel(album.artist,album.name);body.insertBefore(supports,body.querySelector(".suite-album-menu-group"));body.append(danger);$("qolActionsDialog").showModal()});
   return card;
 }
 function closeAlbumOptions(except = null) {
@@ -674,13 +1005,17 @@ function render() {
         closeAlbumOptions();qolActionsOrigin={options,id,footer:null,card:element};
         trigger.focus({preventScroll:true});$("actionFeedback").hidden=true;$("qolActionsTitle").textContent=physical.title;
         const body=$("qolActionsBody");body.replaceChildren(supportPanel(physical.artist,physical.title),...[...options.children].slice(1));
-        const cover=body.querySelector(".qol-art-controls");if(cover){const disclosure=node("details","",{class:"filter-disclosure suite-album-menu-group"});disclosure.append(node("summary","Copertina personale"),cover);body.append(disclosure)}
         $("qolActionsDialog").showModal();
       });
     }
     const artKey=scoutIdentity(album?.artist||physical?.artist,album?.name||physical?.title);const art=personalArt[artKey];const artBox=element.querySelector(".artwork");if(artBox){const old=artBox.querySelector(".qol-personal-art");if(validPersonalCover(art)){if(!old||old.dataset.src!==art){old?.remove();const image=node("img","",{class:"qol-personal-art loaded",alt:"Copertina personale di "+(album?.name||physical?.title)});image.dataset.src=art;const bytes=Uint8Array.from(atob(art.split(",")[1]),x=>x.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));image.onload=image.onerror=()=>URL.revokeObjectURL(url);image.src=url;artBox.append(image)}}else old?.remove()}
-    if(!element.querySelector(".qol-art-controls")&&(!qolActionsOrigin||qolActionsOrigin.id!==id)){const controls=node("div","",{class:"qol-art-controls"}),label=node("label","Copertina personale"),file=node("input","",{type:"file",accept:"image/jpeg,image/png,image/webp"});file.addEventListener("change",async()=>{const selected=file.files[0];if(!selected||file.disabled)return;file.disabled=true;remove.disabled=true;try{if(!await suiteConfirm("Confermi di poter utilizzare e condividere questa immagine personale?"))return;const data=await makePersonalCover(selected);personalArt=savePersonalCover(personalArt,artKey,data,localStorage);render();report("Copertina personale salvata.")}catch(e){report(e.message,true)}finally{file.value="";file.disabled=false;remove.disabled=false}});label.append(file);controls.append(label);const remove=node("button","Rimuovi copertina personale",{type:"button",class:"secondary qol-remove-art"});remove.hidden=!validPersonalCover(art);remove.addEventListener("click",()=>{try{personalArt=removePersonalCover(personalArt,artKey,localStorage);render();report("Copertina personale rimossa.")}catch{report("Impossibile rimuovere la copertina personale. Riprova.",true)}});controls.append(remove);const target=element.querySelector(".album-options");if(target)target.append(controls);else{const details=node("details","",{class:"qol-physical-art"});details.append(node("summary","Copertina personale"),controls);element.append(details)}}
-    const removeArt=element.querySelector(".qol-remove-art")||(qolActionsOrigin?.id===id?$("qolActionsBody").querySelector(".qol-remove-art"):null);if(removeArt)removeArt.hidden=!validPersonalCover(art);
+    if (!element.querySelector(".qol-art-controls") && (!qolActionsOrigin || qolActionsOrigin.id !== id)) {
+      const controls = node("div", "", { class: "qol-art-controls" });
+      const cover = node("button", "Copertina", { type: "button", class: "secondary", "aria-haspopup": "dialog" });
+      cover.addEventListener("click", () => editAlbumCover(element, album?.artist || physical?.artist, album?.name || physical?.title, cover));
+      controls.append(cover);
+      (element.querySelector(".album-options") || element).append(controls);
+    }
     element.querySelector(".qol-watch")?.remove();const tracked=(scoutLive?.rows||scoutImported?.rows||[]).filter(x=>x.priority!=="paused"&&scoutIdentity(x.artist,x.album)===scoutIdentity(album?.artist||physical?.artist,album?.name||physical?.title));if(tracked.length){const badge=node("p","Scout · "+[...new Set(tracked.map(x=>x.format==="Vinyl"?"Vinile":"CD"))].join(" + "),{class:"qol-watch muted",title:scoutLive?"Wishlist Scout verificata":"Ultimo backup Scout importato, non aggiornamento live"});(element.querySelector(".album-metadata")||element).append(badge)}
     let select=element.querySelector(".qol-select");
     if(qolMulti&&album){if(!select){select=node("label","Seleziona",{class:"qol-select"});const check=node("input","",{type:"checkbox","aria-label":"Seleziona "+album.name});select.prepend(check);check.addEventListener("change",()=>{if(check.checked)qolSelection.add(id);else qolSelection.delete(id);$("qolSelected").textContent=qolSelection.size+" selezionati"});element.prepend(select)}select.querySelector("input").checked=qolSelection.has(id)}else select?.remove();
@@ -1144,7 +1479,7 @@ $("qolStats").addEventListener("click",()=>run(async()=>{
 function scoutStatus(){ $("qolScoutStatus").textContent=scoutImported?"Backup importato il "+new Date(scoutImported.imported_at).toLocaleString("it-IT")+". Dati non in tempo reale.":"Nessun backup Scout importato."}scoutStatus();$("qolScoutFile").addEventListener("change",async()=>{try{const f=$("qolScoutFile").files[0];if(!f||f.size>5000000)throw Error("File non valido.");scoutImported=scoutSnapshot(JSON.parse(await f.text()));qolWrite("scout-import",scoutImported);scoutStatus();render()}catch(e){report(e.message,true)}finally{$("qolScoutFile").value=""}});$("qolScoutClear").addEventListener("click",()=>{scoutImported=null;qolWrite("scout-import",null);scoutStatus();render()});
 $("qolScoutRead").addEventListener("click",()=>run(async()=>{scoutImported=await readScoutPersonal(localStorage.getItem("accord-album-token"));qolWrite("scout-import",scoutImported);scoutStatus();report("Dati Scout aggiornati in sola lettura.")}));
 $("qolArtExport").addEventListener("click",async()=>{if(!store||!await suiteConfirm("Esportare le schede degli album per Scout? Saranno incluse solo le copertine personali autorizzate, non gli accessi o le copertine dei servizi musicali."))return;const {visible}=collectionRows(store.state.albums,store.state.physical);const content=JSON.stringify(personalCards(visible,personalArt));const url=URL.createObjectURL(new Blob([content],{type:"application/json"})),link=node("a","",{href:url,download:"accord-schede-personali.json"});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)});
-$("qolActionsClose").addEventListener("click",()=>$("qolActionsDialog").close());$("qolActionsDialog").addEventListener("close",()=>{const origin=qolActionsOrigin;qolActionsOrigin=null;const active=document.activeElement,restoreFocus=!active||active===document.body||active===document.documentElement||origin?.options.contains(active)||$("qolActionsDialog").contains(active);if(origin?.options.isConnected){$("qolActionsBody").querySelector(".suite-supports")?.remove();const cover=$("qolActionsBody").querySelector(".qol-art-controls");if(cover?.parentElement.matches("details"))cover.parentElement.replaceWith(cover);for(const c of [...origin.options.children].slice(1))c.remove();if(origin.footer&&origin.card.isConnected)origin.card.insertBefore(origin.footer,origin.options);origin.options.append(...$("qolActionsBody").children)}else $("qolActionsBody").replaceChildren();render();if(restoreFocus&&!document.querySelector("dialog[open]"))[...$("albumList").children].find(c=>c.dataset.id===origin?.id)?.querySelector(".album-options>summary")?.focus({preventScroll:true})});
+$("qolActionsClose").addEventListener("click",()=>$("qolActionsDialog").close());$("qolActionsDialog").addEventListener("close",()=>{const origin=qolActionsOrigin;qolActionsOrigin=null;const active=document.activeElement,restoreFocus=!active||active===document.body||active===document.documentElement||origin?.options.contains(active)||$("qolActionsDialog").contains(active);if(origin?.options.isConnected){$("qolActionsBody").querySelector(".suite-supports")?.remove();for(const c of [...origin.options.children].slice(1))c.remove();if(origin.footer&&origin.card.isConnected)origin.card.insertBefore(origin.footer,origin.options);origin.options.append(...$("qolActionsBody").children)}else $("qolActionsBody").replaceChildren();render();if(restoreFocus&&!document.querySelector("dialog[open]"))[...$("albumList").children].find(c=>c.dataset.id===origin?.id)?.querySelector(".album-options>summary")?.focus({preventScroll:true})});
 $("qolGenreApply").addEventListener("click",async()=>{const g=$("qolGenre").value.trim();if(!g||!qolSelection.size||busy)return;if(await suiteConfirm("Aggiungere il genere a "+qolSelection.size+" album?")){if(mutate(()=>store.addGenreMany([...qolSelection],g)))$("qolClear").click()}});
 for(const [id,format] of [["qolCD","cd"],["qolVinyl","vinyl"]])$(id).addEventListener("click",async()=>{if(!qolSelection.size||busy)return;if(await suiteConfirm("Segnare "+qolSelection.size+" supporti come posseduti?")){if(mutate(()=>store.addPhysicalMany([...qolSelection],format)))$("qolClear").click()}});
 $("qolPick").addEventListener("click",()=>run(async()=>{const timeLabel=node("label","Minuti disponibili (0 = nessun limite)"),minutesInput=node("input","",{type:"number",min:"0",max:"1440",value:"60"});timeLabel.append(minutesInput);const ratingLabel=node("label","Voto minimo (0 = qualsiasi)"),ratingInput=node("select");for(const v of [0,2,3,3.5,4,4.5,5])ratingInput.append(node("option",v===0?"Qualsiasi":String(v).replace(".",","),{value:String(v)}));ratingLabel.append(ratingInput);if(await choice("Cosa ascolto oggi?",[node("p","Uso anche i filtri correnti: genere, stato, supporto e preferiti."),timeLabel,ratingLabel],[["cancel","Annulla"],["pick","Suggerisci"]])!=="pick")return;const minutes=Number(minutesInput.value),minRating=Number(ratingInput.value);if(!Number.isFinite(minutes)||minutes<0||minutes>1440)return;const {visible}=collectionRows(store.state.albums,store.state.physical,collectionFilters()),candidates=listeningCandidates(visible,store.durations(),minutes,minRating);if(!candidates.length){report("Nessun album compatibile con i filtri e la durata.");return}const picked=candidates[Math.floor(Math.random()*candidates.length)];if(await choice("Cosa ascolto oggi?",[node("p",picked.artist+" — "+picked.name)], [["cancel","Chiudi"],["show","Mostra album"]])==="show")revealCollectionAlbum(picked.id)}));
@@ -1428,6 +1763,10 @@ $("linkTarget").addEventListener("change", () => {
 });
 document.querySelectorAll("[data-close]").forEach((button) => button.addEventListener("click", () => $(button.dataset.close).close()));
 window.addEventListener("storage", (event) => {
+  if (event.key === PERSONAL_ART_KEY) {
+    try { personalArt = readPersonalCovers(localStorage); render(); }
+    catch (error) { report(error.message, true); }
+  }
   if ([MUSIC_LINK_TARGET_KEY, "accord-music-service-v1", EDITION_LINKS_KEY,
     "accord-listening-album-durations-v1", "accord-listening-queue-v1"].includes(event.key)) render();
   if(event.key==="accord-suite:desired-outbox"||event.key===null){

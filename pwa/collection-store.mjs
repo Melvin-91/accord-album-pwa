@@ -12,6 +12,22 @@ const QUEUE_KEY = "accord-listening-queue-v1";
 const PROVENANCE_KEY = "accord-music-completion-provenance-v1";
 const PENDING_LIBRARY_KEY = "accord-library-sync-pending-v1";
 const albums = (records) => validateDocument({ format: "accord-album-collection", version: 4, albums: records });
+const METADATA_FIELDS = ["genres", "primary_genre", "notes", "tags", "collections"];
+const metadataValue = (album, field) => field === "notes" ? album.notes ?? "" : album[field];
+const sameMetadata = (a, b, field) => JSON.stringify(metadataValue(a, field)) === JSON.stringify(metadataValue(b, field));
+const metadataIdentity = (album) => [album.id, album.artist, album.name, album.url, album.year];
+function manualDurationValue(minutes, seconds) {
+  const component = (input, max) => {
+    const text = typeof input === "number" || typeof input === "string" ? String(input).trim() : "invalid";
+    if (text && !/^\d{1,4}$/.test(text)) throw new Error("Inserisci minuti e secondi come numeri interi.");
+    const value = Number(text);
+    if (value > max) throw new Error("Usa fino a 1440 minuti e da 0 a 59 secondi.");
+    return value;
+  };
+  const duration = (component(minutes, 1440) * 60 + component(seconds, 59)) * 1000;
+  if (duration <= 0 || duration > 86400000) throw new Error("Inserisci una durata maggiore di zero e non superiore a 24 ore.");
+  return duration;
+}
 
 export function duplicateCollectionGroups(records, links = {}) {
   if (!links || typeof links !== "object" || Array.isArray(links)) throw new Error("Associazioni album non valide.");
@@ -166,6 +182,30 @@ export function createCollectionStore(storage) {
   function writeDurationState(saved, provenance, finish = () => {}) {
     writeLocalState([[DURATIONS_KEY, saved], [PROVENANCE_KEY, provenance]], finish);
   }
+  function saveMissingDuration(album, duration, provenance = null) {
+    assertCurrent();
+    assertLibraryEditable();
+    const current = state.albums.find((item) => item.id === album.id);
+    if (!current || current.artist !== album.artist || current.name !== album.name || current.url !== album.url) {
+      throw new Error("Album cambiato durante la lettura: durata non salvata.");
+    }
+    if (!Number.isSafeInteger(duration) || duration <= 0) throw new Error("Durata non valida.");
+    if (Object.hasOwn(durations(), album.id)) return false;
+    const saved = JSON.parse(storage.getItem(DURATIONS_KEY) || "{}");
+    const records = provenanceRecords();
+    if (provenance) {
+      const validSource = provenance.source === "manual" ? provenance.target === album.id
+        : ["spotify", "tidal", "qobuz"].includes(provenance.source)
+          && catalogTarget(storage, album, provenance.source) === provenance.target;
+      if (provenance.duration_ms !== duration || !validSource
+          || JSON.stringify(provenance.identity) !== JSON.stringify([album.id, album.artist, album.name])) {
+        throw new Error("Provenienza della durata incoerente.");
+      }
+      records[album.id] = { ...records[album.id], duration: provenance };
+    } else if (records[album.id]) delete records[album.id].duration;
+    writeDurationState({ ...saved, [album.id]: duration }, records);
+    return true;
+  }
   function provenanceRecords() {
     const value = JSON.parse(storage.getItem(PROVENANCE_KEY) || "{}");
     if (!value || typeof value !== "object" || Array.isArray(value)
@@ -259,27 +299,11 @@ export function createCollectionStore(storage) {
       serialized = value;
       state = next;
     },
-    saveMissingDuration(album, duration, provenance = null) {
-      assertCurrent();
-      assertLibraryEditable();
-      const current = state.albums.find((item) => item.id === album.id);
-      if (!current || current.artist !== album.artist || current.name !== album.name || current.url !== album.url) {
-        throw new Error("Album cambiato durante la lettura: durata non salvata.");
-      }
-      if (!Number.isSafeInteger(duration) || duration <= 0) throw new Error("Durata non valida.");
-      if (Object.hasOwn(durations(), album.id)) return false;
-      const saved = JSON.parse(storage.getItem(DURATIONS_KEY) || "{}");
-      const records = provenanceRecords();
-      if (provenance) {
-        if (provenance.duration_ms !== duration || !["spotify", "tidal", "qobuz"].includes(provenance.source)
-            || JSON.stringify(provenance.identity) !== JSON.stringify([album.id, album.artist, album.name])
-            || catalogTarget(storage, album, provenance.source) !== provenance.target) {
-          throw new Error("Provenienza della durata incoerente.");
-        }
-        records[album.id] = { ...records[album.id], duration: provenance };
-      } else if (records[album.id]) delete records[album.id].duration;
-      writeDurationState({ ...saved, [album.id]: duration }, records);
-      return true;
+    saveMissingDuration,
+    saveManualDuration(album, minutes, seconds) {
+      const duration = manualDurationValue(minutes, seconds);
+      return saveMissingDuration(album, duration, { source: "manual", target: album.id,
+        identity: [album.id, album.artist, album.name], duration_ms: duration, updated: new Date().toISOString() });
     },
     duplicate: (candidate) => findCollectionAlbum(state.albums, candidate, links()),
     groups: () => duplicateCollectionGroups(state.albums, links()),
@@ -334,6 +358,45 @@ export function createCollectionStore(storage) {
       if (!previous) throw new Error("Album non piu' presente.");
       const record = validateAlbum({ ...previous, ...changes });
       commit({ ...state, albums: state.albums.map((album) => album.id === id ? record : album) });
+    },
+    metadataSnapshot(id) {
+      assertCurrent();
+      const album = state.albums.find((item) => item.id === id);
+      if (!album) throw new Error("Album non più presente.");
+      return { album: JSON.parse(JSON.stringify(album)), syncOwner: state.syncOwner, libraryOwner: state.libraryOwner };
+    },
+    updateMetadata(snapshot, changes) {
+      if (!snapshot?.album || !changes || typeof changes !== "object" || Array.isArray(changes)
+          || Object.keys(changes).some((field) => !METADATA_FIELDS.includes(field))) {
+        throw new Error("Modifica delle informazioni non valida.");
+      }
+      assertCurrent();
+      const original = snapshot.album;
+      const current = state.albums.find((album) => album.id === original.id);
+      if (!current || snapshot.syncOwner !== state.syncOwner || snapshot.libraryOwner !== state.libraryOwner
+          || JSON.stringify(metadataIdentity(current)) !== JSON.stringify(metadataIdentity(original))) {
+        throw new Error("L’album o la raccolta è cambiata. Riapri la scheda prima di salvare.");
+      }
+      const patch = { ...original, ...changes };
+      if (Object.hasOwn(changes, "genres") && !Object.hasOwn(changes, "primary_genre")) {
+        const key = (label) => String(label ?? "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+        if (Array.isArray(changes.genres) && !changes.genres.some((genre) => key(genre) === key(original.primary_genre))) {
+          patch.primary_genre = "";
+        }
+      }
+      const desired = validateAlbum(patch);
+      const touched = METADATA_FIELDS.filter((field) => !sameMetadata(original, desired, field));
+      if (!touched.length) return false;
+      const guarded = new Set(touched);
+      if (guarded.has("genres") || guarded.has("primary_genre")) {
+        guarded.add("genres"); guarded.add("primary_genre");
+      }
+      if ([...guarded].some((field) => !sameMetadata(original, current, field))) {
+        throw new Error("Le informazioni che stai modificando sono cambiate. Riapri la scheda prima di salvare.");
+      }
+      const updated = validateAlbum({ ...current, ...Object.fromEntries(touched.map((field) => [field, desired[field]])) });
+      commit({ ...state, albums: state.albums.map((album) => album === current ? updated : album) });
+      return true;
     },
     updateMany(ids, changes) {
       if(!Array.isArray(ids)||!ids.length||Object.keys(changes).some(k=>!["status","genres","primary_genre"].includes(k)))throw new Error("Modifica multipla non valida.");
