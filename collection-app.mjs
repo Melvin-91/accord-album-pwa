@@ -1,3 +1,4 @@
+import { RECOVERY_KEY, MAX_BACKUP_BYTES, openAlbumRecoveryStorage, recoveryDestination, exportAlbumMusic, inspectAlbumMusic, backupCounts, restoreAlbumMusic } from "./album-music-backup.mjs?v=1";
 import {suiteFeedback,suiteSyncState,suiteConfirm,suiteInformation,installSuiteUpdate} from "./suite-interactions.mjs?v=2";
 import {readAppearance,applyAppearance,mountAppearance} from "./suite-accessibility.mjs?v=1";
 import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntents, readScoutWishlist, localWishIntents, wishObservation, wishText} from "./transfer-queue.mjs?v=5";
@@ -22,6 +23,10 @@ import { RECENT_CATALOG_SEARCHES, recentCatalogSearches, rememberCatalogSearch, 
 
 import {sortRows,collectionStats,listeningCandidates,importIntent,scoutIdentity,scoutSnapshot,validPersonalCover,
   PERSONAL_ART_KEY,readPersonalCovers,commitPersonalCover,previewPersonalCovers,coverEditionSearch,personalCards,readScoutPersonal} from "./album-qol-v2.mjs?v=5";
+const rawAlbumStorage = window.localStorage;
+const localStorage = openAlbumRecoveryStorage(rawAlbumStorage);
+const albumRecoveryProfile = () => rawAlbumStorage.getItem(RECOVERY_KEY) !== null;
+
 installCommandIcons(document);
 installSelectWheelGuard(document);
 
@@ -474,6 +479,7 @@ function showDuplicates(index = 0) {
   if (!dialog.open) dialog.showModal();
 }
 const coverObserver = new IntersectionObserver((entries) => {
+  if (albumRecoveryProfile()) return;
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
     coverObserver.unobserve(entry.target);
@@ -1233,6 +1239,7 @@ async function reviewMetadata() {
   if (answer.startsWith("album:")) revealCollectionAlbum(answer.slice(6));
 }
 async function performSync() {
+  if (albumRecoveryProfile()) { report("Profilo recuperato locale: sincronizzazione disattivata."); return false; }
   if (sync.uncertainWrite()) {
     const result = await sync.verifyUncertainWrite();
     render();
@@ -1477,7 +1484,7 @@ $("qolStats").addEventListener("click",()=>run(async()=>{
  await suiteInformation("Statistiche raccolta",[stats],{dialog:$("choiceDialog"),returnFocus:$("qolStats")});
 }));
 function scoutStatus(){ $("qolScoutStatus").textContent=scoutImported?"Backup importato il "+new Date(scoutImported.imported_at).toLocaleString("it-IT")+". Dati non in tempo reale.":"Nessun backup Scout importato."}scoutStatus();$("qolScoutFile").addEventListener("change",async()=>{try{const f=$("qolScoutFile").files[0];if(!f||f.size>5000000)throw Error("File non valido.");scoutImported=scoutSnapshot(JSON.parse(await f.text()));qolWrite("scout-import",scoutImported);scoutStatus();render()}catch(e){report(e.message,true)}finally{$("qolScoutFile").value=""}});$("qolScoutClear").addEventListener("click",()=>{scoutImported=null;qolWrite("scout-import",null);scoutStatus();render()});
-$("qolScoutRead").addEventListener("click",()=>run(async()=>{scoutImported=await readScoutPersonal(localStorage.getItem("accord-album-token"));qolWrite("scout-import",scoutImported);scoutStatus();report("Dati Scout aggiornati in sola lettura.")}));
+$("qolScoutRead").addEventListener("click",()=>run(async()=>{if(albumRecoveryProfile())throw Error("Profilo recuperato locale: collegamento a Scout disattivato.");scoutImported=await readScoutPersonal(localStorage.getItem("accord-album-token"));qolWrite("scout-import",scoutImported);scoutStatus();report("Dati Scout aggiornati in sola lettura.")}));
 $("qolArtExport").addEventListener("click",async()=>{if(!store||!await suiteConfirm("Esportare le schede degli album per Scout? Saranno incluse solo le copertine personali autorizzate, non gli accessi o le copertine dei servizi musicali."))return;const {visible}=collectionRows(store.state.albums,store.state.physical);const content=JSON.stringify(personalCards(visible,personalArt));const url=URL.createObjectURL(new Blob([content],{type:"application/json"})),link=node("a","",{href:url,download:"accord-schede-personali.json"});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)});
 $("qolActionsClose").addEventListener("click",()=>$("qolActionsDialog").close());$("qolActionsDialog").addEventListener("close",()=>{const origin=qolActionsOrigin;qolActionsOrigin=null;const active=document.activeElement,restoreFocus=!active||active===document.body||active===document.documentElement||origin?.options.contains(active)||$("qolActionsDialog").contains(active);if(origin?.options.isConnected){$("qolActionsBody").querySelector(".suite-supports")?.remove();for(const c of [...origin.options.children].slice(1))c.remove();if(origin.footer&&origin.card.isConnected)origin.card.insertBefore(origin.footer,origin.options);origin.options.append(...$("qolActionsBody").children)}else $("qolActionsBody").replaceChildren();render();if(restoreFocus&&!document.querySelector("dialog[open]"))[...$("albumList").children].find(c=>c.dataset.id===origin?.id)?.querySelector(".album-options>summary")?.focus({preventScroll:true})});
 $("qolGenreApply").addEventListener("click",async()=>{const g=$("qolGenre").value.trim();if(!g||!qolSelection.size||busy)return;if(await suiteConfirm("Aggiungere il genere a "+qolSelection.size+" album?")){if(mutate(()=>store.addGenreMany([...qolSelection],g)))$("qolClear").click()}});
@@ -1691,6 +1698,63 @@ $("openSettings").addEventListener("click", () => run(async () => {
   dialog.querySelector(".dialog-heading button").focus({preventScroll:true});
   dialog.querySelector(".suite-panel-body").scrollTop = 0;
 }));
+let musicBackupUrl, musicBackupPreview, musicBackupRequest = 0, musicBackupApplying = false;
+const musicBackupMessage = value => { $("musicBackupStatus").textContent = value; };
+$("musicBackupExport").addEventListener("click", async () => {
+  if (!store || busy) return;
+  const link = $("musicBackupDownload");
+  link.hidden = true;
+  if (musicBackupUrl) { URL.revokeObjectURL(musicBackupUrl); musicBackupUrl = undefined; }
+  try {
+    const text = await exportAlbumMusic(store, localStorage);
+    musicBackupUrl = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    link.href = musicBackupUrl; link.hidden = false;
+    musicBackupMessage("Copia pronta. Tocca Scarica backup musicale e salva il file separatamente.");
+  } catch (error) { musicBackupMessage(error.message); }
+});
+$("musicBackupInput").addEventListener("change", async () => {
+  if (musicBackupApplying) return;
+  const input = $("musicBackupInput"), file = input.files?.[0], generation = ++musicBackupRequest;
+  input.value = ""; musicBackupPreview = null;
+  const list = $("musicBackupCounts"); list.replaceChildren(); list.hidden = true;
+  $("musicBackupRestore").disabled = true;
+  if (!file) return;
+  try {
+    if (file.size > MAX_BACKUP_BYTES) throw Error("File troppo grande per la verifica locale.");
+    const expected = recoveryDestination(rawAlbumStorage);
+    const data = await inspectAlbumMusic(await file.text());
+    if (generation !== musicBackupRequest) return;
+    list.append(...backupCounts(data).map(([label, count]) => node("li", `${label}: ${count}`)));
+    list.hidden = false;
+    musicBackupPreview = { data, expected };
+    $("musicBackupRestore").disabled = !expected.clean || !navigator.locks?.request;
+    musicBackupMessage(!expected.clean ? "File verificato. Ripristino bloccato: questo profilo non è vuoto."
+      : navigator.locks?.request ? "File verificato. Finora nessun dato è stato modificato."
+        : "File verificato. Il browser non offre il blocco necessario al ripristino sicuro.");
+  } catch (error) { if (generation === musicBackupRequest) musicBackupMessage(error.message); }
+});
+$("musicBackupRestore").addEventListener("click", async () => {
+  if (musicBackupApplying || busy || !musicBackupPreview) return;
+  const preview = musicBackupPreview;
+  musicBackupApplying = true;
+  const button = $("musicBackupRestore"), input = $("musicBackupInput");
+  button.disabled = true; input.disabled = true;
+  try {
+    if (!await suiteConfirm("Ripristinare la copia in questo profilo vuoto, senza sincronizzare?")) return;
+    await restoreAlbumMusic(rawAlbumStorage, preview.data, preview.expected, navigator.locks);
+    location.reload();
+  } catch (error) { musicBackupMessage(error.message); musicBackupPreview = null; }
+  finally { musicBackupApplying = false; input.disabled = false; button.disabled = !musicBackupPreview; }
+});
+if (albumRecoveryProfile()) {
+  $("musicBackupRestore").disabled = true;
+  musicBackupMessage("Copia recuperata in questo profilo locale. Sincronizzazione disattivata.");
+}
+window.addEventListener("storage", event => {
+  if (event.key === RECOVERY_KEY && event.oldValue === null && event.newValue !== null) location.reload();
+});
+window.addEventListener("pagehide", () => { if (musicBackupUrl) URL.revokeObjectURL(musicBackupUrl); });
+
 let credentialBackupUrl;
 function clearCredentialPassword() {
   $("credentialPassword").value = ""; $("credentialConfirm").value = "";
@@ -1802,6 +1866,7 @@ function supportPanel(artist,title){
     const button=node("button",label,{type:"button",class:"secondary","aria-pressed":String(current===value)});
     button.disabled=busy||supportActionPending||(!scoutLive&&value!=="owned"&&value!=="wanted"&&!owned&&!wanted);
     button.onclick=async()=>{
+     if(albumRecoveryProfile()){report("Profilo recuperato locale: le operazioni verso Scout sono disattivate.",true);return;}
      if(busy||supportActionPending){report("Sincronizzazione in corso. Riprova tra poco.",true);return;}
      if(value===current&&!(owned&&wanted&&value==="owned")&&!conflict)return;
      supportActionPending=true;button.disabled=true;
@@ -1823,15 +1888,16 @@ function supportPanel(artist,title){
  draw();panel.refreshSupport=draw;return panel;
 }
 function backgroundSyncAllowed(){
- return !supportActionPending&&!document.hidden&&navigator.onLine&&!document.querySelector("dialog[open]");
+ return !albumRecoveryProfile()&&!supportActionPending&&!document.hidden&&navigator.onLine&&!document.querySelector("dialog[open]");
 }
 async function safePhysicalSync(scoutRows=[],onScoutConfirmed=()=>{},favoriteOnly=false,automatic=false){
- if(!sync||busy||sync.uncertainWrite()||(automatic&&!backgroundSyncAllowed()))return false;
+ if(albumRecoveryProfile()||!sync||busy||sync.uncertainWrite()||(automatic&&!backgroundSyncAllowed()))return false;
  let completed=false;await run(async()=>{completed=await sync.sync({scoutRows,onScoutConfirmed,canCommit:automatic?backgroundSyncAllowed:()=>true,chooseConflicts:async()=>null,confirm:async p=>(!favoriteOnly||(!p.physicalOutgoing&&!p.physicalIncoming))&&!p.migrating&&!p.coversOutgoing&&!p.linksOutgoing&&!(p.linkChangesIncoming||[]).length&&!(p.durationOutgoing||[]).length&&!(p.durationIncoming||[]).length&&JSON.stringify(p.local)===JSON.stringify(p.albums)&&JSON.stringify(p.remote)===JSON.stringify(p.albums),onProgress:()=>{}});});
  return !!completed;
 }
 let lastFavoriteCheck=0;
 async function refreshSuite(){
+ if(albumRecoveryProfile())return;
  if(suiteSyncBusy||busy||!backgroundSyncAllowed()){suiteRefreshQueued=true;return;}
  if(!store)return;
  suiteRefreshQueued=false;
@@ -1940,6 +2006,7 @@ async function refreshInbox(manual = false) {
   inbox.setAttribute("aria-busy","true");
   const previousRetry=inbox.querySelector(".suite-transfer-refresh");if(previousRetry)previousRetry.disabled=true;
   try {
+    if (albumRecoveryProfile()) return;
     let rows = await pendingTransfers();
     // Recheck after the asynchronous read: a modal may have opened meanwhile.
     const openDialogs=[...document.querySelectorAll("dialog[open]")];

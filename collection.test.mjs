@@ -1584,7 +1584,7 @@ test("the collection exposes exactly the canonical listening states", () => {
 test("the active shell contains only collection workflows and precaches its complete module graph", () => {
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   const html = read("index.html"), app = read("collection-app.mjs"), sw = read("sw.js");
-  assert.match(html, /collection-app\.mjs\?v=73/);
+  assert.match(html, /collection-app\.mjs\?v=78/);
   assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=22">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/physical-collection\.css\?v=3">/);
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
@@ -1648,9 +1648,9 @@ test("TIDAL redirect control is visible and changed modules use fresh precache U
   assert.match(html, /id="copyRedirectUri"/);
   assert.ok(app.includes('$("redirectField").hidden = provider === "qobuz"'));
   assert.ok(app.includes('new URL("./", location.href).href'));
-  assert.ok(html.includes("collection-app.mjs?v=73"));
+  assert.ok(html.includes("collection-app.mjs?v=78"));
   assert.ok(app.includes("collection-services.mjs?v=22"));
-  for (const resource of ["collection-app.mjs?v=73","collection-services.mjs?v=22"]) assert.ok(sw.includes(resource));
+  for (const resource of ["collection-app.mjs?v=78","collection-services.mjs?v=22"]) assert.ok(sw.includes(resource));
 });
 test("confirming Dragonlord folds both physical formats into its existing streaming card", () => {
   const saved = album("tidal:42", {artist:"Domine", name:"Dragonlord (Tales of the Noble Steel)"});
