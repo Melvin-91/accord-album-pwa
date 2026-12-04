@@ -3,7 +3,7 @@ import { SCOUT_ORIGIN_KEY, physicalTouchKeys, readScoutOrigins, sealScoutOrigins
 import { createSyncDocument, threeWayMerge, decodeCoverArchive, encodeCoverArchive,
   findCollectionAlbum, archiveAlbumNoteVersions } from "./core.mjs?v=54";
 import { validateDurationDocument, validateDurationEntries, durationDocument, mergeDurations } from "./duration-sync.mjs?v=1";
-import { readPhysicalDocument, mergePhysicalRecords } from "./physical-collection.mjs?v=2";
+import { readPhysicalDocument, mergePhysicalRecords, physicalKey } from "./physical-collection.mjs?v=2";
 import { createUnifiedLibrary, readUnifiedLibrary, readMusicDocument, LIBRARY_FILE,
   LEGACY_LIBRARY_FILES } from "./unified-library.mjs?v=1";
 import { validateEditionLinks, readEditionLinksDocument, editionLinksDocument,
@@ -79,7 +79,8 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
     }
     return marker;
   };
-  function client(assertExtra = () => {}, progress = () => {}) {
+  const initialPlans = new WeakMap();
+  function client(assertExtra = () => {}, progress = () => {}, readOnly = false) {
     const settings = githubCollectionSettings(storage);
     if (unified) settings.owner = settings.owner.toLowerCase();
     const root = `${API}/repos/${encodeURIComponent(settings.owner)}/accord-music-data`;
@@ -92,6 +93,7 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
     }
     async function send(url, { method = "GET", body, missing = false, raw = false, label } = {}) {
       assertCurrent();
+      if (readOnly && method !== "GET") throw new Error("Anteprima disponibile solo in lettura.");
       const writing = method === "PUT", timeout = writing || raw ? 120_000 : 30_000;
       let response;
       function transferFailure(error) {
@@ -187,7 +189,7 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
           + "Sospendi la sincronizzazione dai dispositivi con la versione precedente e riconcilia gli archivi prima di continuare.");
       }
     }
-    async function read(withCovers = false, requireLibrary = false) {
+    async function read(withCovers = false, requireLibrary = false, checkLegacy = true) {
       const repository = await send(root, { label: "accord-music-data" });
       if (repository.private !== true || typeof repository.default_branch !== "string" || !repository.default_branch) {
         throw new Error("accord-music-data deve essere un repository privato con un branch predefinito.");
@@ -203,7 +205,7 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
         remote.scoutOrigins = await readScoutOrigins(rawLibrary);
         const sha = libraryMetadata.sha;
         Object.assign(remote, library, { librarySha: sha, sha, durationsSha: sha });
-        if (withCovers) await verifyLegacy(branch, remote.migration);
+        if (withCovers && checkLegacy) await verifyLegacy(branch, remote.migration);
       } else {
         if (unified && (store.state.libraryOwner || requireLibrary)) {
           throw new Error("library.json e' assente su GitHub. Ripristinalo prima di sincronizzare di nuovo.");
@@ -294,6 +296,40 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
     const connectionOwner = settings.owner;
     return { read, write, verify, verifyLegacy, assertCurrent, settings, libraryRevision };
   }
+  async function verifyAndCacheCovers(remote, connection, canCommit) {
+    const verified = [];
+    for (const album of remote.albums) {
+      if (!album.cover_sha256) continue;
+      const bytes = remote.covers.get(album.id)?.data;
+      if (!bytes || await hash(bytes) !== album.cover_sha256) {
+        throw new Error("Una copertina personale nell’archivio non è verificabile. Nessun album scaricato.");
+      }
+      verified.push([album.id, bytes]);
+    }
+    connection.assertCurrent();
+    if (!canCommit()) throw Error("Scaricamento interrotto. Nessun dato musicale locale modificato.");
+    if (verified.length) {
+      if (!covers.putMany) throw Error("Archivio copertine non disponibile.");
+      await covers.putMany(verified);
+    }
+  }
+  function applyReceived(remote, owner, before, duration, links) {
+    const ids = new Set(remote.albums.map(album => album.id));
+    const favoriteBase = Object.hasOwn(remote.extensions,FAVORITES_KEY)
+      ? readFavoriteDocument(remote.extensions[FAVORITES_KEY]) : [];
+    const editionLinks = Object.hasOwn(remote.extensions,"edition_links")
+      ? readEditionLinksDocument(remote.extensions.edition_links) : {};
+    store.commitSync({
+      ...before, albums: remote.albums, base: remote.albums, physical: remote.physical,
+      physicalBase: remote.physical, physicalOwner: owner, libraryOwner: owner,
+      physicalSha: remote.migration.physical_sha, pendingRemovals: [], deletedAlbums: remote.deletedAlbums,
+      restoredAlbumIds: [], syncOwner: owner, lastSync: new Date().toISOString(),
+      durationBase: { owner, albums: remote.durations },
+      preferences: { ...before.preferences, favoriteIds: favoriteBase.filter(r=>r.wanted&&ids.has(r.id)).map(r=>r.id) },
+      favoriteBase, favoriteIntents: [], favoriteMergeIntents: [], favoriteLibrarySha: remote.librarySha,
+      editionLinksBase: { owner, links: editionLinks },
+    }, duration, remote.durations.filter(d=>ids.has(d.id)), links, localEditionLinks(editionLinks));
+  }
   return {
     uncertainWrite,
     async favoriteSyncNeeded(){
@@ -331,6 +367,111 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
       if (!storage.getItem("accord-album-owner") && !storage.getItem("accord-album-token")) return null;
       const connection = client(), remote = await connection.read();
       return findCollectionAlbum(remote.albums, album, store.links());
+    },
+    async previewInitialLibrary({ onProgress = () => {} } = {}) {
+      if (!unified) throw new Error("Serve un archivio condiviso nel formato attuale.");
+      const before = store.state;
+      const duration = store.durationSnapshot(), links = store.linksSnapshot();
+      const assertEmpty = () => {
+        if (store.state !== before || before.albums.length || before.base.length
+            || before.physical.length || before.physicalBase.length || before.deletedAlbums.length
+            || before.pendingRemovals.length || before.libraryOwner || before.lastSync
+            || Object.keys(duration.values).length || Object.keys(links.values).length
+            || (before.preferences.favoriteIds || []).length || (before.favoriteIntents || []).length
+            || (before.favoriteMergeIntents || []).length || uncertainWrite()
+            || storage.getItem(LEGACY_PHYSICAL_WRITE_KEY) !== null || storage.getItem(LIBRARY_WRITE_KEY) !== null) {
+          throw new Error("L’anteprima iniziale è disponibile solo per un Album nuovo e vuoto.");
+        }
+        store.assertDurationSnapshot(duration);
+        store.assertLinksSnapshot(links);
+      };
+      assertEmpty();
+      const connection = client(assertEmpty, onProgress, true);
+      // The preview deliberately does not fetch cover images or legacy files.
+      const remote = await connection.read(false, true);
+      connection.assertCurrent();
+      const activeIds = new Set(remote.albums.map(album => album.id));
+      const favorites = Object.hasOwn(remote.extensions, FAVORITES_KEY)
+        ? readFavoriteDocument(remote.extensions[FAVORITES_KEY]).filter(r => r.wanted === true && activeIds.has(r.id)).length : 0;
+      const editions = Object.hasOwn(remote.extensions, "edition_links")
+        ? readEditionLinksDocument(remote.extensions.edition_links) : {};
+      const summary = Object.freeze({
+        albums: remote.albums.length,
+        notes: remote.albums.filter(a => a.notes.trim()).length,
+        favorites,
+        cds: remote.physical.filter(a => a.cd).length,
+        vinyl: remote.physical.filter(a => a.vinyl).length,
+        durations: remote.durations.filter(d => activeIds.has(d.id)).length,
+        editions: Object.entries(editions).filter(([id]) => activeIds.has(id))
+          .reduce((n, [, rows]) => n + Object.keys(rows).length, 0),
+        coverReferences: remote.albums.filter(a => a.cover_sha256).length,
+      });
+      initialPlans.set(summary, { connection, before, duration, links, revision: remote.librarySha, branch: remote.branch });
+      return summary;
+    },
+    async downloadInitialLibrary(preview, { lock, canCommit = () => true } = {}) {
+      const plan = initialPlans.get(preview);
+      if (!plan) throw new Error("Apri una nuova anteprima prima di scaricare.");
+      if (!lock?.request) throw new Error("Questo browser non offre il blocco necessario al primo caricamento.");
+      initialPlans.delete(preview);
+      const { connection, before, duration, links, revision, branch } = plan;
+      return lock.request("accord-album-private-download-v1", async () => {
+        connection.assertCurrent();
+        const remote = await connection.read(true, true, false);
+        if (remote.librarySha !== revision || remote.branch !== branch) throw Error("L’archivio è cambiato dopo l’anteprima. Aprila di nuovo.");
+        if (!remote.albums.length && !remote.physical.some(row => row.cd || row.vinyl)) throw Error("L’archivio online risulta vuoto. Nessun dato salvato.");
+        const save = () => {
+          connection.assertCurrent();
+          if (!canCommit()) throw Error("Scaricamento interrotto. Nessun dato musicale locale modificato.");
+          applyReceived(remote, connection.settings.owner, before, duration, links);
+        };
+        await verifyAndCacheCovers(remote, connection, canCommit);
+        save();
+        return preview;
+      });
+    },
+    async refreshLibraryReceiveOnly({ lock, canCommit = () => true } = {}) {
+      if (!unified || !lock?.request || !canCommit()) return { status:"paused" };
+      return lock.request("accord-album-private-download-v1", async () => {
+        const before = store.state, duration = store.durationSnapshot(), links = store.linksSnapshot();
+        const account = githubCollectionSettings(storage).owner.toLowerCase();
+        const pending = () => store.pendingChanges() || favoritePending(store.state) || uncertainWrite()
+          || store.state.favoriteMergeIntents?.length
+          || storage.getItem(LEGACY_PHYSICAL_WRITE_KEY) !== null || storage.getItem(LIBRARY_WRITE_KEY) !== null;
+        if (!before.libraryOwner || before.libraryOwner.toLowerCase() !== account || !before.favoriteLibrarySha || pending()) {
+          return { status:"review" };
+        }
+        const assertStable = () => {
+          if (store.state !== before || pending() || !canCommit()) throw Error("La raccolta è cambiata. Aggiornamento automatico sospeso.");
+          store.assertDurationSnapshot(duration); store.assertLinksSnapshot(links);
+        };
+        const connection = client(assertStable, () => {}, true);
+        const remote = await connection.read(false, true, false);
+        if (remote.librarySha === before.favoriteLibrarySha) return { status:"unchanged" };
+        const ids = new Set(remote.albums.map(a=>a.id));
+        const physical = new Map(remote.physical.map(row=>[physicalKey(row.artist,row.title),row]));
+        const remoteDurationIds = new Set(remote.durations.map(row=>row.id));
+        const receivedFavorites = Object.hasOwn(remote.extensions,FAVORITES_KEY)
+          ? new Set(readFavoriteDocument(remote.extensions[FAVORITES_KEY]).filter(r=>r.wanted).map(r=>r.id)) : new Set();
+        const receivedLinks = Object.hasOwn(remote.extensions,"edition_links")
+          ? readEditionLinksDocument(remote.extensions.edition_links) : {};
+        if (before.albums.some(a=>!ids.has(a.id))
+            || before.physical.some(row=>{
+              const next=physical.get(physicalKey(row.artist,row.title));
+              return (row.cd&&!next?.cd)||(row.vinyl&&!next?.vinyl);
+            })
+            || Object.keys(duration.values).some(id=>!remoteDurationIds.has(id))
+            || (before.preferences.favoriteIds||[]).some(id=>!receivedFavorites.has(id))
+            || Object.entries(links.values).some(([id, entries])=>Object.keys(entries).some(provider=>!receivedLinks[id]?.[provider]))) {
+          return { status:"review" };
+        }
+        const complete = await connection.read(true, true, false);
+        if (complete.librarySha !== remote.librarySha || complete.branch !== remote.branch) return { status:"review" };
+        await verifyAndCacheCovers(complete, connection, canCommit);
+        connection.assertCurrent();
+        applyReceived(complete, account, before, duration, links);
+        return { status:"received" };
+      });
     },
     async sync({ chooseConflicts, confirm, onProgress = () => {}, scoutRows = [], onScoutConfirmed = () => {}, canCommit = () => true }) {
       if(!unified&&scoutRows.length)throw Error("Sincronizzazione Scout richiede il catalogo unificato.");

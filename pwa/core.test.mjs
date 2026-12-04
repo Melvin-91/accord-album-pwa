@@ -1,3 +1,4 @@
+import { assertAlbumEntryCached, assertAlbumImportCached } from "./album-release-test-fixture.mjs";
 import assert from "node:assert/strict";
 import { archiveAlbumNoteVersions } from "./core.mjs";
 import test from "node:test";
@@ -1967,11 +1968,13 @@ test("offline shell versions include every local module and responsive dialogs k
   const sw = readFileSync(new URL("./sw.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("./collection.css", import.meta.url), "utf8");
   const active = readFileSync(new URL("./collection-app.mjs", import.meta.url), "utf8");
-  for (const file of ["collection-app.mjs?v=83", "collection.css?v=22", "physical-collection.css?v=3"]) {
+  assertAlbumEntryCached(html, sw);
+  assertAlbumImportCached(active, sw, "collection-sync.mjs");
+  for (const file of ["collection.css?v=22", "physical-collection.css?v=3"]) {
     assert.ok(html.includes(file));
     assert.ok(sw.includes(file));
   }
-  for (const file of ["core.mjs?v=54", "collection-store.mjs?v=20", "collection-sync.mjs?v=13",
+  for (const file of ["core.mjs?v=54", "collection-store.mjs?v=21",
     "music-app-links.mjs?v=8", "album-association.mjs?v=17", "music-library-choices.mjs?v=2",
     "collection-services.mjs?v=22", "music-suggestion-filters.mjs?v=4",
     "command-icons.mjs?v=7", "ui.mjs?v=25", "tidal-preview.mjs?v=2", "collection-qol.mjs?v=7",

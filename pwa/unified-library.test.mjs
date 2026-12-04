@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createCollectionSync } from "./collection-sync.mjs";
 import { COLLECTION_KEY, createCollectionStore } from "./collection-store.mjs";
-import { createSyncDocument, validateAlbum } from "./core.mjs";
+import { createSyncDocument, validateAlbum, encodeCoverArchive } from "./core.mjs";
 import { durationDocument } from "./duration-sync.mjs";
 import { PHYSICAL_KEY, physicalDocument } from "./physical-collection.mjs";
 import { createUnifiedLibrary, readUnifiedLibrary } from "./unified-library.mjs";
@@ -80,6 +80,150 @@ function github(initial = {}, { afterPut } = {}) {
   return { request, files, set, writes, reads, rawFiles,
     document(file = "library.json") { return JSON.parse(files.get(file).bytes.toString()); } };
 }
+
+const previewLibrary = () => createUnifiedLibrary({
+  albums: [debut], physical: [both], deletedAlbums: [], durations: [duration], migration: noLegacy,
+  extensions: { album_favorites: { version: 1, format: "accord-album-favorites", records: [
+    { id: debut.id, wanted: true, revision: "11111111-1111-4111-8111-111111111111" },
+    { id: post.id, wanted: true, revision: "22222222-2222-4222-8222-222222222222" },
+  ] } },
+});
+
+test("first Album preview only reads a private unified library and returns counts, never records or writes", async () => {
+  const storage = disk(), store = createCollectionStore(storage), remote = github({ "library.json": previewLibrary() });
+  const calls = [];
+  const sync = createCollectionSync({ storage, store, covers, unified: true, fetch(url, opts) {
+    calls.push(opts.method);
+    assert.equal(opts.method, "GET");
+    return remote.request(url, opts);
+  } });
+  assert.deepEqual(await sync.previewInitialLibrary(), {
+    albums: 1, notes: 1, favorites: 1, cds: 1, vinyl: 1, durations: 1, editions: 0, coverReferences: 0,
+  });
+  assert.deepEqual(calls, ["GET", "GET"]);
+  assert.deepEqual(remote.reads, ["library.json"]);
+  assert.deepEqual(remote.writes, []);
+  assert.equal(storage.getItem(COLLECTION_KEY), null);
+  assert.deepEqual(store.state.albums, []);
+});
+
+test("first Album preview never falls back to legacy or reads a nonempty profile", async () => {
+  const remote = github({ "albums.json": legacyMusic([debut]) }), empty = disk();
+  const sync = createCollectionSync({ storage: empty, store: createCollectionStore(empty), covers, unified: true, fetch: remote.request });
+  await assert.rejects(sync.previewInitialLibrary(), /library.json/);
+  assert.deepEqual(remote.reads, ["library.json"]);
+  assert.deepEqual(remote.writes, []);
+  const full = disk({ music: { albums: [debut], base: [] } });
+  const another = createCollectionSync({ storage: full, store: createCollectionStore(full), covers, unified: true,
+    fetch: () => assert.fail("nonempty first preview must not read") });
+  await assert.rejects(another.previewInitialLibrary(), /nuovo e vuoto/);
+});
+
+test("first Album preview rejects another owner, stale profile and a public repository", async () => {
+  for (const change of [
+    storage => storage.setItem("accord-album-token", "different-token"),
+    storage => storage.setItem(COLLECTION_KEY, JSON.stringify({ albums: [debut] })),
+  ]) {
+    const storage = disk(), store = createCollectionStore(storage), remote = github({ "library.json": previewLibrary() });
+    const sync = createCollectionSync({ storage, store, covers, unified: true, async fetch(url, opts) {
+      const response = await remote.request(url, opts);
+      if (new URL(url).pathname.endsWith("/library.json")) change(storage);
+      return response;
+    } });
+    await assert.rejects(sync.previewInitialLibrary(), /cambiata|cambiato/);
+    assert.deepEqual(remote.writes, []);
+  }
+  const storage = disk(), store = createCollectionStore(storage);
+  const sync = createCollectionSync({ storage, store, covers, unified: true,
+    fetch: async () => Response.json({ private: false, default_branch: "main" }) });
+  await assert.rejects(sync.previewInitialLibrary(), /privato/);
+  assert.equal(storage.getItem(COLLECTION_KEY), null);
+});
+
+const testDownloadLock = { request: async (_key, fn) => fn() };
+test("first download locally seeds the online archive without exposing a write path", async () => {
+  const storage=disk(), store=createCollectionStore(storage), remote=github({"library.json":previewLibrary()});
+  const sync=createCollectionSync({ storage, store, covers, unified:true, fetch(url, opts) {
+    assert.equal(opts.method,"GET"); return remote.request(url,opts);
+  } });
+  const preview=await sync.previewInitialLibrary();
+  assert.equal(storage.getItem(COLLECTION_KEY),null);
+  await sync.downloadInitialLibrary(preview,{lock:testDownloadLock});
+  assert.equal(store.state.albums[0].notes,debut.notes);
+  assert.equal(store.state.libraryOwner,"melvin");
+  assert.deepEqual(store.state.preferences.favoriteIds,[debut.id]);
+  assert.equal(store.state.physical[0].vinyl,true);
+  assert.equal(store.durations()[debut.id],duration.duration_ms);
+  assert.equal(store.pendingChanges(),0);
+  assert.deepEqual(remote.writes,[]);
+  assert.deepEqual(remote.reads,["library.json","library.json","covers.bin"]);
+  await assert.rejects(sync.downloadInitialLibrary(preview,{lock:testDownloadLock}), /nuova anteprima/);
+});
+test("first download stops if source revised, local data changes or persistence fails", async () => {
+  for(const kind of ["remote","local","storage"]){
+    const storage=disk(), store=createCollectionStore(storage), remote=github({"library.json":previewLibrary()});
+    const sync=createCollectionSync({storage,store,covers,unified:true,fetch:remote.request});
+    const preview=await sync.previewInitialLibrary();
+    if(kind==="remote") {const next=previewLibrary();next.music.albums[0].notes="New note";remote.set("library.json",next);}
+    if(kind==="local") storage.setItem(COLLECTION_KEY,JSON.stringify({albums:[post]}));
+    if(kind==="storage"){const write=storage.setItem; storage.setItem=(key,val)=>{if(key===COLLECTION_KEY)throw Error("Quota exceeded");write(key,val);};}
+    const saved=storage.getItem(COLLECTION_KEY);
+    await assert.rejects(sync.downloadInitialLibrary(preview,{lock:testDownloadLock}), /archivio è cambiato|Raccolta cambiata|Quota/);
+    assert.equal(storage.getItem(COLLECTION_KEY),saved);
+    assert.equal(storage.getItem("accord-listening-album-durations-v1"),null);
+    assert.deepEqual(remote.writes,[]);
+  }
+});
+
+test("first download validates covers before local commit and refuses a failed cover batch", async () => {
+  const bytes=new Uint8Array([0xff,0xd8,0xff,1]), bad=new Uint8Array([0xff,0xd8,0xff,2]);
+  const document=previewLibrary();
+  document.music.albums[0].cover_sha256=createHash("sha256").update(bytes).digest("hex");
+  for (const kind of ["wrong","fail","ok"]){
+    const storage=disk(), store=createCollectionStore(storage), remote=github({"library.json":document});
+    remote.set("covers.bin",Buffer.from(await encodeCoverArchive(new Map([[debut.id,kind==="wrong"?bad:bytes]]))));
+    let calls=0;
+    const cache={putMany:async rows=>{
+      assert.equal(storage.getItem(COLLECTION_KEY),null);
+      assert.deepEqual(rows,[[debut.id,bytes]]);
+      calls++;
+      if(kind==="fail")throw Error("Cover quota exceeded");
+    }};
+    const sync=createCollectionSync({storage,store,covers:cache,unified:true,fetch:remote.request});
+    const preview=await sync.previewInitialLibrary();
+    if(kind==="ok") {
+      await sync.downloadInitialLibrary(preview,{lock:testDownloadLock});
+      assert.equal(store.state.albums[0].cover_sha256,document.music.albums[0].cover_sha256);
+    } else {
+      await assert.rejects(sync.downloadInitialLibrary(preview,{lock:testDownloadLock}), /copertina|quota/);
+      assert.equal(storage.getItem(COLLECTION_KEY),null);
+    }
+    assert.equal(calls,kind==="wrong"?0:1);
+    assert.deepEqual(remote.writes,[]);
+  }
+});
+
+test("automatic receive applies incoming additions, but never replaces local edits or propagates deletions", async () => {
+  const storage=disk(), store=createCollectionStore(storage), remote=github({"library.json":previewLibrary()});
+  const sync=createCollectionSync({storage,store,covers,unified:true,fetch(url,opts){assert.equal(opts.method,"GET");return remote.request(url,opts);}});
+  const options={lock:testDownloadLock};
+  assert.deepEqual(await sync.refreshLibraryReceiveOnly(options),{status:"review"});
+  assert.deepEqual(remote.reads,[]);
+  await sync.downloadInitialLibrary(await sync.previewInitialLibrary(), options);
+  assert.deepEqual(await sync.refreshLibraryReceiveOnly(options),{status:"unchanged"});
+  const next=previewLibrary();next.music.albums.push(post);remote.set("library.json",next);
+  assert.deepEqual(await sync.refreshLibraryReceiveOnly(options),{status:"received"});
+  assert.equal(store.state.albums.length,2);
+  remote.set("library.json",previewLibrary());
+  assert.deepEqual(await sync.refreshLibraryReceiveOnly(options),{status:"review"});
+  assert.equal(store.state.albums.length,2);
+  store.update(debut.id,{notes:"Local newer note"});
+  const before=remote.reads.length;
+  assert.deepEqual(await sync.refreshLibraryReceiveOnly(options),{status:"review"});
+  assert.equal(remote.reads.length,before);
+  assert.equal(store.state.albums[0].notes,"Local newer note");
+  assert.deepEqual(remote.writes,[]);
+});
 
 const agree = { chooseConflicts: () => assert.fail("Conflitto inatteso"), confirm: async () => true };
 function synchronize(storage, remote) {

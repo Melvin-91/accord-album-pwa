@@ -5,8 +5,8 @@ import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntent
 import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
-import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=20";
-import { createCollectionSync } from "./collection-sync.mjs?v=13";
+import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=21";
+import { createCollectionSync } from "./collection-sync.mjs?v=15";
 import { configureMusicAppLink, openAssociatedEditionDialog, selectedMusicEdition, setTidalAlbumLinkResolver,
   webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=8";
 import { associationUpdates, openAssociationDialog } from "./album-association.mjs?v=17";
@@ -1911,6 +1911,27 @@ $("copyRedirectUri").addEventListener("click", async () => {
   catch { field.focus(); field.select(); $("redirectStatus").textContent = "Copia manualmente l’indirizzo selezionato."; }
 });
 $("checkAlbumLinks").addEventListener("click", () => run(checkCollectionAssociations));
+$("initialLibraryPreview").addEventListener("click", async () => {
+  await run(async () => {
+  if (albumRecoveryProfile()) throw new Error("La copia recuperata resta separata dall’archivio online.");
+  const parts = await sync.previewInitialLibrary();
+  const list = node("ul");
+  for (const [label, value] of [
+    ["Album", parts.albums], ["Con note", parts.notes], ["Preferiti", parts.favorites],
+    ["CD", parts.cds], ["Vinili", parts.vinyl], ["Durate", parts.durations],
+    ["Associazioni di edizione", parts.editions], ["Riferimenti a copertine personali", parts.coverReferences],
+  ]) list.append(node("li", `${label}: ${value}`));
+  const answer = await choice("Raccolta online: anteprima", [
+    node("p", "Contenuto dell’archivio privato online. I dati rimasti solo sulla vecchia installazione potrebbero non essere inclusi."),
+    list, node("p", "Scarica una copia solo su questo dispositivo. Nessun dato verrà inviato a GitHub."),
+  ], [["cancel", "Annulla"], ["download", "Scarica su questo dispositivo"]]);
+  if (answer !== "download") return;
+  report("Scaricamento della raccolta privata…");
+  await sync.downloadInitialLibrary(parts,{lock:navigator.locks,canCommit:()=>!document.hidden});
+  report("Raccolta scaricata su questo dispositivo. Nessun dato inviato a GitHub.");
+  });
+  if ($("settingsDialog").open && !$("choiceDialog").open) $("initialLibraryPreview").focus({preventScroll:true});
+});
 $("githubForm").addEventListener("submit", (event) => {
   event.preventDefault();
   const saved = mutate(() => {
@@ -2003,7 +2024,9 @@ function supportPanel(artist,title){
  draw();panel.refreshSupport=draw;return panel;
 }
 function backgroundSyncAllowed(){
- return !albumRecoveryProfile()&&!supportActionPending&&!document.hidden&&navigator.onLine&&!document.querySelector("dialog[open]");
+ // No automatic synchronization before a new installation has its own collection.
+ const freshProfile = !store?.state.libraryOwner && !store?.state.albums.length && !store?.state.physical.length;
+ return !freshProfile&&!albumRecoveryProfile()&&!supportActionPending&&!document.hidden&&navigator.onLine&&!document.querySelector("dialog[open]");
 }
 async function safePhysicalSync(scoutRows=[],onScoutConfirmed=()=>{},favoriteOnly=false,automatic=false){
  if(albumRecoveryProfile()||!sync||busy||sync.uncertainWrite()||(automatic&&!backgroundSyncAllowed()))return false;
@@ -2193,6 +2216,36 @@ async function refreshInbox(manual = false) {
     inbox.querySelector(".suite-transfer-refresh")?.remove();inbox.append(retry); inboxBusy = false;inbox.setAttribute("aria-busy","false");clearUpdateWait();
   }
 }
+const AUTO_RECEIVE_KEY="accord-album-auto-receive-v1";
+let lastAutoReceive=0;
+$("albumAutoReceive").checked=localStorage.getItem(AUTO_RECEIVE_KEY)==="1";
+async function maybeReceiveLibrary() {
+  const withAccess=()=>!!localStorage.getItem("accord-album-token");
+  const allowed=()=>backgroundSyncAllowed()&&withAccess()&&localStorage.getItem(AUTO_RECEIVE_KEY)==="1";
+  if(!sync||busy||suiteSyncBusy||inboxBusy||!allowed()||Date.now()-lastAutoReceive<120000)return;
+  lastAutoReceive=Date.now();
+  await run(async()=>{
+    const result=await sync.refreshLibraryReceiveOnly({lock:navigator.locks,canCommit:allowed});
+    $("albumAutoReceiveStatus").textContent=result.status==="received"?"Raccolta aggiornata su questo dispositivo. Nessun dato inviato."
+      :result.status==="review"?"Aggiornamento in pausa: controlla le modifiche con Sincronizza."
+      :result.status==="paused"?"Aggiornamento automatico non disponibile in questo momento."
+      :"La raccolta è già aggiornata.";
+  });
+}
+$("albumAutoReceive").addEventListener("change",()=>{
+  try {
+    localStorage.setItem(AUTO_RECEIVE_KEY,$("albumAutoReceive").checked?"1":"0");
+    $("albumAutoReceiveStatus").textContent=$("albumAutoReceive").checked
+      ?"Gli aggiornamenti saranno ricevuti alla prossima apertura o quando torni online."
+      :"Ricezione automatica disattivata.";
+    lastAutoReceive=0;
+  }catch(e){report(e.message,true);}
+});
+const resumeAutoReceive=()=>{if(!document.hidden)void maybeReceiveLibrary()};
+document.addEventListener("visibilitychange",resumeAutoReceive);
+window.addEventListener("focus",resumeAutoReceive);
+window.addEventListener("online",resumeAutoReceive);
+window.addEventListener("pageshow",resumeAutoReceive);
 void refreshInbox();void refreshSuite();
 const resumeSuite=()=>{if(!document.hidden&&navigator.onLine){void refreshInbox();void refreshSuite()}};
 const resumeFavorites=()=>{lastFavoriteCheck=0;resumeSuite()};
