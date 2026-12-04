@@ -569,7 +569,7 @@ test("active root/copy modules and tests match; precache covers modules, version
     const mirrorWorker = readFileSync(new URL("sw.js", mirror), "utf8");
     const assetPrefix = new URL(mirror).pathname.endsWith("/pwa/") ? "../assets/" : "./assets/";
     assert.ok(mirrorHtml.includes(`class="app-version" id="version">App attiva v${release}</span>`)); assert.ok([mirrorWorker.includes(`const CACHE = "accord-album-pwa-v${release}";`), mirrorWorker.includes(`const CACHE = "accord-album-pwa-v${release}-d29-save-candidate";`)].some(Boolean));
-    assert.ok(mirrorHtml.includes(`href="${assetPrefix}accord-192.png?brand=album-1445"`));
+    assert.ok(mirrorHtml.includes(`href="${assetPrefix}accord-192.png?brand=album-658-brand"`));
     assert.ok(mirrorWorker.includes(`"${assetPrefix}malt_metal.ico"`));
     assert.doesNotMatch(mirrorHtml, /streaming-qobuz/);
     for (const file of ["collection-app.mjs?v=83", "collection.css?v=22", "collection-qol.mjs?v=4", "collection-qol.mjs?v=7", "command-icons.mjs?v=7", "core.mjs?v=54", "tidal.mjs?v=18", "tidal-preview.mjs?v=2",

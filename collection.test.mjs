@@ -1590,7 +1590,7 @@ test("the active shell contains only collection workflows and precaches its comp
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
   assert.match(html, /id="duplicates"/); assert.match(html, /Content-Security-Policy/);
   assert.doesNotMatch(html.match(/<header[\s\S]*?<\/header>/)[0], /id="duplicates"/);
-  assert.match(html, /class="brand"[\s\S]*<img src="[^"]*accord-180\.png\?brand=album-1445" width="48" height="48" alt="" aria-hidden="true">/);
+  assert.match(html, /class="brand"[\s\S]*<img src="[^"]*accord-180\.png\?brand=album-658-brand" width="48" height="48" alt="" aria-hidden="true">/);
   const release = html.match(/class="app-version" id="version">App attiva v(\d+\.\d+\.\d+)<\/span>/)?.[1];
   assert.ok(release, "Missing semantic release in active shell");
   assert.ok(html.includes(`<title>Accord Album v${release} · La mia raccolta</title>`));
