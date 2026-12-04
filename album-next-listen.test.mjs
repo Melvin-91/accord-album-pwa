@@ -43,7 +43,16 @@ test("timed preview includes only queued rows with valid durations, never exceed
   assert.deepEqual(result.entries.map(({ album }) => album.id), ["1", "2"]);
   assert.equal(result.durationMs, 50 * 60_000);
   assert.equal(result.missing, 1);
-  assert.equal(queue(rows, durations, 49).durationMs, 30 * 60_000);
+  assert.equal(result.remainingMs, 0);
+  assert.equal(result.overBudget, 0);
+  const partial = queue(rows, durations, 49);
+  assert.equal(partial.durationMs, 30 * 60_000);
+  assert.equal(partial.remainingMs, 19 * 60_000);
+  assert.equal(partial.overBudget, 1);
+  const empty = queue(rows, durations, 15);
+  assert.equal(empty.remainingMs, 15 * 60_000);
+  assert.equal(empty.overBudget, 2);
+  assert.equal(empty.missing, 1);
   assert.deepEqual([rows, durations], old);
 });
 test("timed preview excludes duplicate editions and rejects an invalid allotted time", () => {

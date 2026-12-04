@@ -51,6 +51,8 @@ export function previewTimedListeningQueue(rows, durations, minutes) {
     durationMs: result.durationMs,
     missing: result.missingDurationIds.length,
     duplicates: result.duplicateSkippedIds.length,
+    overBudget: result.overBudgetIds.length,
+    remainingMs: minutes * 60_000 - result.durationMs,
   };
 }
 
