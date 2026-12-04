@@ -464,6 +464,19 @@ export function createCollectionCoverCache(indexedDB) {
         transaction.onabort = transaction.onerror = () => reject(new Error("Copertina non salvata offline."));
       });
     },
+    async putMany(rows) {
+      const db = await database();
+      return new Promise((resolve, reject) => {
+        const transaction = db.transaction("covers", "readwrite");
+        const objectStore = transaction.objectStore("covers");
+        transaction.oncomplete = () => resolve();
+        transaction.onabort = transaction.onerror = () => reject(new Error("Copertine non salvate offline."));
+        for (const [id, data] of rows) {
+          const request = objectStore.get(id);
+          request.onsuccess = () => objectStore.put({ ...(request.result || { id }), data: data.slice().buffer });
+        }
+      });
+    },
     async getUrl(id) {
       const db = await database();
       return new Promise((resolve, reject) => {
