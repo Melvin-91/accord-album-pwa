@@ -1,4 +1,4 @@
-const CACHE = "accord-album-pwa-v6.5.7";
+const CACHE = "accord-album-pwa-v6.5.8";
 const FILES = [
   "./",
   "./index.html",
@@ -48,11 +48,11 @@ const FILES = [
   "./music-app-links.mjs?v=8",
   "./album-association.mjs?v=17",
   "./music-library-choices.mjs?v=2",
-  "./manifest.json?brand=album-1445",
+  "./manifest.json?brand=album-658-brand",
   "../assets/malt_metal.ico",
-  "../assets/accord-180.png?brand=album-1445",
-  "../assets/accord-192.png?brand=album-1445",
-  "../assets/accord-512.png?brand=album-1445",
+  "../assets/accord-180.png?brand=album-658-brand",
+  "../assets/accord-192.png?brand=album-658-brand",
+  "../assets/accord-512.png?brand=album-658-brand",
 ];
 
 self.addEventListener("install", (event) => {
