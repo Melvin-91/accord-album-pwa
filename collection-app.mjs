@@ -6,7 +6,7 @@ import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
 import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=21";
-import { createCollectionSync } from "./collection-sync.mjs?v=15";
+import { createCollectionSync } from "./collection-sync.mjs?v=16";
 import { configureMusicAppLink, openAssociatedEditionDialog, selectedMusicEdition, setTidalAlbumLinkResolver,
   webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=8";
 import { associationUpdates, openAssociationDialog } from "./album-association.mjs?v=17";

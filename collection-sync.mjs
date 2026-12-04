@@ -397,7 +397,7 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
         ? readEditionLinksDocument(remote.extensions.edition_links) : {};
       const summary = Object.freeze({
         albums: remote.albums.length,
-        notes: remote.albums.filter(a => a.notes.trim()).length,
+        notes: remote.albums.filter(a => typeof a.notes === "string" && Boolean(a.notes.trim())).length,
         favorites,
         cds: remote.physical.filter(a => a.cd).length,
         vinyl: remote.physical.filter(a => a.vinyl).length,
