@@ -1970,14 +1970,15 @@ test("offline shell versions include every local module and responsive dialogs k
   const active = readFileSync(new URL("./collection-app.mjs", import.meta.url), "utf8");
   assertAlbumEntryCached(html, sw);
   assertAlbumImportCached(active, sw, "collection-sync.mjs");
+  assertAlbumImportCached(active, sw, "collection-qol.mjs");
   for (const file of ["collection.css?v=22", "physical-collection.css?v=3"]) {
     assert.ok(html.includes(file));
     assert.ok(sw.includes(file));
   }
-  for (const file of ["core.mjs?v=54", "collection-store.mjs?v=21",
+  for (const file of ["core.mjs?v=54", "collection-store.mjs?v=22",
     "music-app-links.mjs?v=8", "album-association.mjs?v=17", "music-library-choices.mjs?v=2",
     "collection-services.mjs?v=22", "music-suggestion-filters.mjs?v=4",
-    "command-icons.mjs?v=7", "ui.mjs?v=25", "tidal-preview.mjs?v=2", "collection-qol.mjs?v=7",
+    "command-icons.mjs?v=7", "ui.mjs?v=25", "tidal-preview.mjs?v=2",
     "physical-collection-ui.mjs?v=4"]) {
     assert.ok(active.includes(file));
     assert.ok(sw.includes(file));

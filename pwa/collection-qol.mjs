@@ -1,3 +1,4 @@
+import { ALBUM_STATES } from "./core.mjs?v=54";
 import { physicalKey } from "./physical-collection.mjs?v=2";
 
 export const RECENT_CATALOG_SEARCHES = "accord-catalog-searches-v1";
@@ -139,6 +140,12 @@ export function collectionRows(albums, physicalRecords, filters = {}) {
       if (metadata === "rated" && !hasRating || metadata === "unrated" && hasRating ||
           metadata === "notes" && !hasNotes || metadata === "no-notes" && hasNotes) return false;
     }
+    if (filters.durationState === "known" || filters.durationState === "missing") {
+      if (!album) return false;
+      const duration = Object.hasOwn(filters.durations || {}, album.id) ? filters.durations[album.id] : undefined;
+      const known = Number.isSafeInteger(duration) && duration > 0;
+      if (known !== (filters.durationState === "known")) return false;
+    }
     if (format === "cd") return Boolean(physical?.cd);
     if (format === "vinyl") return Boolean(physical?.vinyl);
     if (format === "both") return physical?.cd && physical?.vinyl;
@@ -146,6 +153,25 @@ export function collectionRows(albums, physicalRecords, filters = {}) {
     return true;
   });
   return { total: rows.length, visible };
+}
+
+/** Read-only snapshot for an existing bulk action. Bound rendered details independently of counts. */
+export function statusSelectionPreview(albums, selectedIds, filterIds, status) {
+  if (!ALBUM_STATES.has(status)) throw Error("Stato di ascolto non valido.");
+  const byId = new Map(albums.map(album => [album.id, album]));
+  const matching = new Set(filterIds);
+  const items = [];
+  let changed = 0, unchanged = 0, outsideFilters = 0, missing = 0;
+  for (const id of new Set(selectedIds)) {
+    const album = byId.get(id);
+    if (!album) { missing++; continue; }
+    const outside = !matching.has(id);
+    const differs = album.status !== status;
+    if (outside) outsideFilters++;
+    if (differs) changed++; else unchanged++;
+    if (items.length < 50) items.push({ artist: album.artist, title: album.name, from: album.status, to: status, outside });
+  }
+  return { items, changed, unchanged, outsideFilters, missing };
 }
 
 export function collectionAnomalies(albums, durations = {}, provenance = {}) {

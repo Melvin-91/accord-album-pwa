@@ -7,7 +7,7 @@ import { createHash, webcrypto } from "node:crypto";
 import { ALBUM_STATES, validateAlbum, findCollectionAlbum, addPlaylistAlbums, threeWayMerge, encodeCoverArchive } from "./core.mjs";
 import { createCollectionStore, duplicateCollectionGroups, suggestDuplicateMerge, COLLECTION_KEY } from "./collection-store.mjs";
 import { recentCatalogSearches, rememberCatalogSearch, clearCatalogSearches, catalogSearchCorrections,
-  filteredCollection, collectionGenres, collectionRows, collectionAnomalies, catalogSearchInput, catalogSearchFields, catalogTransportFailure } from "./collection-qol.mjs";
+  filteredCollection, collectionGenres, collectionRows, collectionAnomalies, statusSelectionPreview, catalogSearchInput, catalogSearchFields, catalogTransportFailure } from "./collection-qol.mjs";
 import { createCollectionSync } from "./collection-sync.mjs";
 import { createCollectionServices } from "./collection-services.mjs";
 import { createTidalAuth, tidalAlbumRecords } from "./tidal.mjs";
@@ -305,6 +305,62 @@ test("local mutations preserve hidden data and reviews, reject stale storage and
   full.setItem = () => { throw new Error("Quota exceeded"); };
   assert.throws(() => failing.update(saved.id, { rating: 5 }), /Quota/);
   assert.equal(failing.state.albums[0].rating, null);
+});
+test("bulk status confirms a frozen selection, writes once, and preserves unrelated fields", () => {
+  const a = album(undefined, { status: "queued", notes: "Original" });
+  const b = album("tidal:4", { status: "liked" });
+  const c = album("tidal:5", { status: "listening" });
+  const disk = local([a,b,c]), store = createCollectionStore(disk);
+  const ids = [a.id,b.id,a.id];
+  const draft = store.bulkStatusSnapshot(ids, "liked");
+  ids.push(c.id);
+  assert.throws(() => { draft.status = "disliked"; }, TypeError);
+  store.update(a.id, { notes: "Newer note", rating: 4 });
+  const write = disk.setItem.bind(disk);
+  let writes = 0;
+  disk.setItem = (...args) => { writes++; write(...args); };
+  assert.equal(store.applyBulkStatus(draft), 1);
+  assert.equal(writes, 1);
+  const out = createCollectionStore(disk).state;
+  assert.deepEqual(out.albums, [{ ...a, notes: "Newer note", rating: 4, status: "liked" }, b, c]);
+  assert.deepEqual(out.base, [a,b,c]);
+  assert.equal(store.applyBulkStatus(store.bulkStatusSnapshot([a.id,b.id], "liked")), 0);
+  assert.equal(writes, 1);
+});
+test("bulk status rejects missing, stale, changed identity and changed status without partial writes", () => {
+  const a = album(undefined, { status: "queued" });
+  const b = album("tidal:6", { status: "liked" });
+  for (const change of [
+    (s) => s.update(b.id, { status: "listening" }),
+    (s) => s.update(b.id, { name: "Different release" }),
+    (s) => s.remove([b.id]),
+  ]) {
+    const disk = local([a,b]), store = createCollectionStore(disk);
+    const draft = store.bulkStatusSnapshot([a.id,b.id], "liked");
+    change(store);
+    const before = disk.getItem(COLLECTION_KEY);
+    assert.throws(() => store.applyBulkStatus(draft), /cambiati/);
+    assert.equal(disk.getItem(COLLECTION_KEY), before);
+  }
+  const disk = local([a,b]), store = createCollectionStore(disk);
+  assert.throws(() => store.bulkStatusSnapshot([], "liked"), /non validi/);
+  assert.throws(() => store.bulkStatusSnapshot([a.id], "invalid"), /non validi/);
+  assert.throws(() => store.bulkStatusSnapshot([a.id,"missing"], "liked"), /non è più presente/);
+  const draft = store.bulkStatusSnapshot([a.id,b.id], "liked");
+  createCollectionStore(disk).update(b.id, { notes: "Another tab" });
+  const before = disk.getItem(COLLECTION_KEY);
+  assert.throws(() => store.applyBulkStatus(draft), /altra scheda/);
+  assert.equal(disk.getItem(COLLECTION_KEY), before);
+});
+test("bulk status leaves disk and memory untouched on a failed local write", () => {
+  const a = album(undefined, { status: "queued" }), b = album("tidal:7", { status: "neutral" });
+  const disk = local([a,b]), store = createCollectionStore(disk);
+  const before = disk.getItem(COLLECTION_KEY), state = store.state;
+  const draft = store.bulkStatusSnapshot([a.id,b.id], "liked");
+  disk.setItem = () => { throw new Error("Quota exceeded"); };
+  assert.throws(() => store.applyBulkStatus(draft), /Quota/);
+  assert.equal(disk.getItem(COLLECTION_KEY), before);
+  assert.equal(store.state, state);
 });
 test("Album metadata editor saves only its fields, once, and persists the normalized result", () => {
   const saved = album(undefined, { genres: ["Metal", "Prog"], primary_genre: "Prog", notes: "Old note",
@@ -1607,7 +1663,7 @@ test("the active shell contains only collection workflows and precaches its comp
   assert.match(html, /id="statusFilter"[\s\S]*<option value="listening">In ascolto<\/option>/);
   assert.match(read("collection.css"), /--accent: #dfaa80/);
   for (const [, id] of app.matchAll(/\$\("([^"]+)"\)/g)) assert.ok(html.includes(`id="${id}"`), `Missing active control ${id}`);
-  const modules = ["collection-app.mjs", "collection-store.mjs", "collection-sync.mjs", "edition-links-sync.mjs", "duration-sync.mjs", "collection-services.mjs", "core.mjs", "tidal.mjs", "qobuz.mjs", "music-app-links.mjs", "album-association.mjs", "music-library-choices.mjs", "service-requests.mjs",
+  const modules = ["collection-app.mjs", "album-next-listen.mjs", "music-qol.mjs", "collection-store.mjs", "collection-sync.mjs", "edition-links-sync.mjs", "duration-sync.mjs", "collection-services.mjs", "core.mjs", "tidal.mjs", "qobuz.mjs", "music-app-links.mjs", "album-association.mjs", "music-library-choices.mjs", "service-requests.mjs",
     "collection-qol.mjs", "unified-library.mjs", "physical-collection-ui.mjs", "physical-collection.mjs", "favorites-sync.mjs", "transfer-queue.mjs"];
   for (const file of modules) for (const [, dependency] of read(file).matchAll(/(?:from\s+|import\()["']\.\/([^"']+)["']/g)) {
     assert.ok(sw.includes(`"./${dependency}"`), `Offline dependency missing: ${dependency}`);
@@ -1688,6 +1744,38 @@ test("album metadata filters are complementary and compose without mutating data
   assert.deepEqual(select({ metadata: "unrated", format: "cd" }), []);
   assert.equal(select({metadata:"obsolete"}).length, 4);
   assert.deepEqual(records, before);
+});
+
+test("album duration filters compose with status and notes, excluding physical-only and invalid durations", () => {
+  const recorded = album(undefined, { status: "queued", notes: "Nota" });
+  const missing = album("B".repeat(22), { name: "Missing", status: "queued", notes: "Nota" });
+  const invalid = album("C".repeat(22), { name: "Invalid", status: "liked" });
+  const records = [recorded, missing, invalid];
+  const physical = [{ artist: "Synthetic artist", title: "Physical only", cd: true, vinyl: false }];
+  const durations = { [recorded.id]: 60000, [invalid.id]: 0 };
+  const names = filters => collectionRows(records, physical, { durations, ...filters }).visible.map(row => row.name);
+  const before = structuredClone([records, durations]);
+  assert.deepEqual(names({ durationState: "known", status: "queued" }), ["Debut"]);
+  assert.deepEqual(names({ durationState: "missing", status: "queued", metadata: "notes" }), ["Missing"]);
+  assert.deepEqual(names({ durationState: "missing", status: "liked" }), ["Invalid"]);
+  assert.equal(names({ durationState: "missing" }).length, 2);
+  assert.deepEqual(names({ durationState: "missing", format: "cd" }), []);
+  assert.equal(names({ durationState: "obsolete" }).length, 4);
+  assert.deepEqual([records, durations], before);
+});
+
+test("bulk status preview includes hidden selections, excludes missing IDs and never writes", () => {
+  const a = album(undefined, { status: "queued" });
+  const b = album("B".repeat(22), { name: "Rated", status: "liked" });
+  const all = [a,b], before = structuredClone(all);
+  const p = statusSelectionPreview(all,[a.id,b.id,b.id,"missing"],[a.id],"liked");
+  assert.deepEqual(p.items.map(row => [row.from,row.to,row.outside]),[["queued","liked",false],["liked","liked",true]]);
+  assert.equal(p.changed,1); assert.equal(p.unchanged,1); assert.equal(p.outsideFilters,1); assert.equal(p.missing,1);
+  assert.throws(() => statusSelectionPreview([],[],[],"bad"), /Stato/);
+  const many = Array.from({length:51}, (_,i) => ({...a,id:String(i)}));
+  const large = statusSelectionPreview(many,many.map(x=>x.id),[],"liked");
+  assert.equal(large.changed,51); assert.equal(large.items.length,50);
+  assert.deepEqual(all,before);
 });
 
 test("Album metadata editor saves listening state and rating atomically with notes without changing identity", () => {

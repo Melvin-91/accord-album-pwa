@@ -1,6 +1,6 @@
 import { trackFavoriteEdits } from "./favorites-sync.mjs?v=1";
 import { physicalTouchKeys, scoutSupportKey } from "./transfer-queue.mjs?v=5";
-import { validateAlbum, validateDocument, findCollectionAlbum, collectionAlbumIdentity } from "./core.mjs?v=54";
+import { ALBUM_STATES, validateAlbum, validateDocument, findCollectionAlbum, collectionAlbumIdentity } from "./core.mjs?v=54";
 import { catalogTarget } from "./music-completion.mjs?v=7";
 import { addPhysicalRecords, createPhysicalStore, PHYSICAL_KEY, physicalKey,
   setPhysicalRecordFormat, validatePhysicalRecords } from "./physical-collection.mjs?v=2";
@@ -81,6 +81,7 @@ export function suggestDuplicateMerge(records, favoriteIds = []) {
 }
 
 export function createCollectionStore(storage) {
+  const bulkStatusDrafts = new WeakSet();
   let serialized = storage.getItem(COLLECTION_KEY);
   const raw = serialized === null ? {} : JSON.parse(serialized);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Raccolta locale non leggibile. Nessun dato sovrascritto.");
@@ -397,6 +398,38 @@ export function createCollectionStore(storage) {
       const updated = validateAlbum({ ...current, ...Object.fromEntries(touched.map((field) => [field, desired[field]])) });
       commit({ ...state, albums: state.albums.map((album) => album === current ? updated : album) });
       return true;
+    },
+    bulkStatusSnapshot(ids, status) {
+      if (!Array.isArray(ids) || !ids.length || !ALBUM_STATES.has(status)) {
+        throw new Error("Selezione o stato di ascolto non validi.");
+      }
+      assertCurrent();
+      const byId = new Map(state.albums.map(album => [album.id, album]));
+      const rows = [...new Set(ids)].map(id => {
+        const album = byId.get(id);
+        if (!album) throw new Error("Un album selezionato non è più presente. Controlla la selezione.");
+        return Object.freeze({ id, identity: JSON.stringify(metadataIdentity(album)), status: album.status });
+      });
+      const draft = Object.freeze({ rows: Object.freeze(rows), status, syncOwner: state.syncOwner, libraryOwner: state.libraryOwner });
+      bulkStatusDrafts.add(draft);
+      return draft;
+    },
+    applyBulkStatus(draft) {
+      if (!bulkStatusDrafts.has(draft)) throw new Error("Conferma di modifica non valida.");
+      assertCurrent();
+      const byId = new Map(state.albums.map(album => [album.id, album]));
+      if (draft.syncOwner !== state.syncOwner || draft.libraryOwner !== state.libraryOwner
+          || draft.rows.some(row => {
+            const album = byId.get(row.id);
+            return !album || album.status !== row.status || JSON.stringify(metadataIdentity(album)) !== row.identity;
+          })) {
+        throw new Error("La raccolta o gli stati selezionati sono cambiati. Riapri la conferma.");
+      }
+      const changed = new Set(draft.rows.filter(row => row.status !== draft.status).map(row => row.id));
+      if (!changed.size) return 0;
+      commit({ ...state, albums: state.albums.map(album => changed.has(album.id)
+        ? validateAlbum({ ...album, status: draft.status }) : album) });
+      return changed.size;
     },
     updateMany(ids, changes) {
       if(!Array.isArray(ids)||!ids.length||Object.keys(changes).some(k=>!["status","genres","primary_genre"].includes(k)))throw new Error("Modifica multipla non valida.");

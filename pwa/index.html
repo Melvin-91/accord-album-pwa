@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#15191e">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com https://resources.tidal.com https://static.qobuz.com; connect-src 'self' https://api.github.com https://api.spotify.com https://accounts.spotify.com https://openapi.tidal.com https://auth.tidal.com https://www.qobuz.com; frame-src https://embed.tidal.com; object-src 'none'; base-uri 'none'; form-action 'self'">
-  <title>Accord Album v6.5.10 · La mia raccolta</title>
+  <title>Accord Album v6.5.11 · La mia raccolta</title>
   <meta name="application-name" content="Accord Album"><meta name="apple-mobile-web-app-title" content="Accord Album">
   <link rel="apple-touch-icon" sizes="180x180" href="../assets/accord-180.png?brand=album-658-brand">
   <link rel="icon" href="../assets/accord-192.png?brand=album-658-brand">
@@ -19,7 +19,7 @@
   <header class="topbar">
     <div class="brand">
       <img src="../assets/accord-180.png?brand=album-658-brand" width="48" height="48" alt="" aria-hidden="true">
-      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.5.10</span></div>
+      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.5.11</span></div>
     </div>
     <div class="suite-header-actions"><span id="headerSyncState" class="sync-state">Sul dispositivo</span><a class="suite-companion" data-suite-companion href="https://music-wishlist-monitor.henryfelber.workers.dev/" aria-label="Apri Accord Scout"><svg class="command-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 7h13m-4-4 4 4-4 4M17 17H4m4-4-4 4 4 4"/></svg><span>Scout</span></a></div>
   </header>
@@ -34,7 +34,7 @@
     <div id="qolChips" class="qol-chips suite-active-filters" role="group" aria-label="Filtri attivi"></div>
     <p id="feedback" role="status" aria-live="polite" class="feedback"></p>
 
-    <div id="qolBulk" hidden class="qol-toolbar"><span id="qolSelected"></span><label>Stato<select id="qolBulkState"><option value="queued">Da ascoltare</option><option value="listening">In ascolto</option><option value="liked">Mi piace</option><option value="neutral">Neutro</option><option value="disliked">Non mi piace</option></select></label><button id="qolApply" type="button">Applica stato</button><label>Genere da aggiungere<input id="qolGenre" maxlength="80"></label><button id="qolGenreApply" type="button" class="secondary">Aggiungi genere</button><button id="qolCD" type="button" class="secondary">Segna CD posseduti</button><button id="qolVinyl" type="button" class="secondary">Segna vinili posseduti</button><button id="qolClear" type="button" class="secondary">Annulla selezione</button></div>
+    <div id="qolBulk" hidden class="qol-toolbar"><span id="qolSelected"></span><label>Stato<select id="qolBulkState"><option value="queued">Da ascoltare</option><option value="listening">In ascolto</option><option value="liked">Mi piace</option><option value="neutral">Neutro</option><option value="disliked">Non mi piace</option></select></label><button id="qolBulkPreview" type="button" class="secondary" aria-haspopup="dialog">Anteprima stato</button><button id="qolApply" type="button" aria-haspopup="dialog">Applica stato</button><label>Genere da aggiungere<input id="qolGenre" maxlength="80"></label><button id="qolGenreApply" type="button" class="secondary">Aggiungi genere</button><button id="qolCD" type="button" class="secondary">Segna CD posseduti</button><button id="qolVinyl" type="button" class="secondary">Segna vinili posseduti</button><button id="qolClear" type="button" class="secondary">Annulla selezione</button></div>
     <button id="returnToFilters" type="button" class="secondary" hidden>Torna ai risultati precedenti</button>
     <p id="empty" class="empty-state" role="status" aria-live="polite"></p>
     <div id="albumList"></div>
@@ -65,6 +65,9 @@
             <option value="">Qualsiasi voto o nota</option><option value="unrated">Senza voto</option>
             <option value="rated">Con voto</option><option value="notes">Con note</option>
             <option value="no-notes">Senza note</option></select></label>
+          <label>Durata<select id="durationFilter" aria-label="Durata">
+            <option value="">Qualsiasi durata</option><option value="known">Con durata</option>
+            <option value="missing">Senza durata</option></select></label>
           <label class="check"><input id="favoritesFilter" type="checkbox">Solo preferiti</label>
         </div>
     <div class="suite-sheet-footer"><button id="resetCollectionFilters" type="button" class="secondary">Azzera filtri</button><button type="button" class="primary-action" data-close="collectionFilters">Mostra risultati</button></div>
@@ -208,6 +211,6 @@
   <dialog id="choiceDialog" aria-label="Conferma operazione"></dialog>
   <dialog id="qolActionsDialog" class="suite-sheet suite-album-actions" aria-labelledby="qolActionsTitle"><div class="dialog-heading"><h2 id="qolActionsTitle">Gestisci album</h2><button type="button" id="qolActionsClose" aria-label="Chiudi" data-command-icon="close"></button></div><p id="actionFeedback" role="status" hidden></p><div id="qolActionsBody" class="suite-sheet-body"></div></dialog>
   <noscript>Attiva JavaScript per usare la raccolta. I dati locali non vengono modificati senza JavaScript.</noscript>
-  <script type="module" src="./collection-app.mjs?v=89"></script>
+  <script type="module" src="./collection-app.mjs?v=90"></script>
 </body>
 </html>

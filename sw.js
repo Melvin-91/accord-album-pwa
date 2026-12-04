@@ -1,4 +1,4 @@
-const CACHE = "accord-album-pwa-v6.5.10";
+const CACHE = "accord-album-pwa-v6.5.11";
 const FILES = [
   "./",
   "./index.html",
@@ -13,7 +13,7 @@ const FILES = [
   "./unified-library.mjs?v=1",
   "./core.mjs?v=54",
   "./core.mjs?v=51",
-  "./collection-app.mjs?v=89",
+  "./collection-app.mjs?v=90",
   "./album-music-backup.mjs?v=1",
   "./album-cover-reference.mjs?v=1",
   "./transfer-queue.mjs?v=5",
@@ -21,14 +21,16 @@ const FILES = [
   "./suite-switch.mjs?v=3",
   "./album-qol-v2.mjs?v=5",
   "./album-next-listen.mjs?v=3",
+  "./album-next-listen.mjs?v=5",
   "./music-qol.mjs?v=1",
   "./credential-backup.mjs?v=1",
   "./tidal-preview.mjs?v=2",
   "./collection-qol.mjs?v=4",
   "./collection-qol.mjs?v=7",
+  "./collection-qol.mjs?v=10",
   "./command-icons.mjs?v=6",
   "./command-icons.mjs?v=7",
-  "./collection-store.mjs?v=21",
+  "./collection-store.mjs?v=22",
   "./collection-sync.mjs?v=16",
   "./edition-links-sync.mjs?v=1",
   "./duration-sync.mjs?v=1",
