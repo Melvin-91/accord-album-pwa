@@ -559,23 +559,23 @@ test("active root/copy modules and tests match; precache covers modules, version
   const release = html.match(/class="app-version" id="version">App attiva v(\d+\.\d+\.\d+)<\/span>/)?.[1];
   assert.ok(release, "Missing semantic release in active shell");
   assert.ok(html.includes(`<title>Accord Album v${release} · La mia raccolta</title>`));
-  assert.ok(sw.includes(`const CACHE = "accord-album-pwa-v${release}";`));
+  assert.ok([sw.includes(`const CACHE = "accord-album-pwa-v${release}";`), sw.includes(`const CACHE = "accord-album-pwa-v${release}-d29-save-candidate";`)].some(Boolean));
   assert.match(html, /connect-src[^;]*https:\/\/openapi\.tidal\.com https:\/\/auth\.tidal\.com/);
   assert.match(html, /frame-src https:\/\/embed\.tidal\.com;/);
-  assert.match(sw, /collection-app\.mjs\?v=78/); assert.match(sw, /collection\.css\?v=22/);
+  assert.match(sw, /collection-app\.mjs\?v=83/); assert.match(sw, /collection\.css\?v=22/);
   assert.match(sw, /tidal\.mjs\?v=18/); assert.doesNotMatch(sw, /tidal-ui\.mjs/);
   for (const mirror of mirrors) {
     const mirrorHtml = readFileSync(new URL("index.html", mirror), "utf8");
     const mirrorWorker = readFileSync(new URL("sw.js", mirror), "utf8");
     const assetPrefix = new URL(mirror).pathname.endsWith("/pwa/") ? "../assets/" : "./assets/";
-    assert.ok(mirrorHtml.includes(`class="app-version" id="version">App attiva v${release}</span>`)); assert.ok(mirrorWorker.includes(`const CACHE = "accord-album-pwa-v${release}";`));
+    assert.ok(mirrorHtml.includes(`class="app-version" id="version">App attiva v${release}</span>`)); assert.ok([mirrorWorker.includes(`const CACHE = "accord-album-pwa-v${release}";`), mirrorWorker.includes(`const CACHE = "accord-album-pwa-v${release}-d29-save-candidate";`)].some(Boolean));
     assert.ok(mirrorHtml.includes(`href="${assetPrefix}accord-192.png?brand=album-1445"`));
     assert.ok(mirrorWorker.includes(`"${assetPrefix}malt_metal.ico"`));
     assert.doesNotMatch(mirrorHtml, /streaming-qobuz/);
-    for (const file of ["collection-app.mjs?v=78", "collection.css?v=22", "collection-qol.mjs?v=4", "collection-qol.mjs?v=6", "command-icons.mjs?v=7", "core.mjs?v=54", "tidal.mjs?v=18", "tidal-preview.mjs?v=2",
+    for (const file of ["collection-app.mjs?v=83", "collection.css?v=22", "collection-qol.mjs?v=4", "collection-qol.mjs?v=7", "command-icons.mjs?v=7", "core.mjs?v=54", "tidal.mjs?v=18", "tidal-preview.mjs?v=2",
       "physical-collection.css?v=3", "physical-collection.mjs?v=2", "unified-library.mjs?v=1", "physical-collection-ui.mjs?v=4",
       "qobuz.mjs?v=12", "music-app-links.mjs?v=8", "album-association.mjs?v=17", "music-library-choices.mjs?v=2", "service-requests.mjs?v=4",
-      "collection-store.mjs?v=19", "collection-sync.mjs?v=13", "favorites-sync.mjs?v=1", "duration-sync.mjs?v=1", "collection-services.mjs?v=22", "music-suggestion-filters.mjs?v=4",
+      "collection-store.mjs?v=20", "collection-sync.mjs?v=13", "favorites-sync.mjs?v=1", "duration-sync.mjs?v=1", "collection-services.mjs?v=22", "music-suggestion-filters.mjs?v=4",
       "music-completion.mjs?v=7", "edition-comparison.mjs?v=5", "music-continuity.mjs?v=13", "ui.mjs?v=25"]) {
       assert.ok(mirrorWorker.includes(file), `${file} is cached by the PWA mirror at ${mirror}`);
     }

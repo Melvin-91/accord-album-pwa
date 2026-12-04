@@ -5,7 +5,7 @@ import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntent
 import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
-import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=19";
+import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=20";
 import { createCollectionSync } from "./collection-sync.mjs?v=13";
 import { configureMusicAppLink, openAssociatedEditionDialog, selectedMusicEdition, setTidalAlbumLinkResolver,
   webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=8";
@@ -19,9 +19,10 @@ import { showEditionComparison } from "./edition-comparison.mjs?v=5";
 import { initializePhysicalCollection } from "./physical-collection-ui.mjs?v=4";
 import { PHYSICAL_KEY, physicalKey } from "./physical-collection.mjs?v=2";
 import { RECENT_CATALOG_SEARCHES, recentCatalogSearches, rememberCatalogSearch, clearCatalogSearches, catalogSearchCorrections,
-  collectionRows, collectionGenres, collectionAnomalies, catalogSearchFields, catalogSearchInput, catalogTransportFailure } from "./collection-qol.mjs?v=6";
+  collectionRows, collectionGenres, collectionAnomalies, catalogSearchFields, catalogSearchInput, catalogTransportFailure } from "./collection-qol.mjs?v=7";
 
-import {sortRows,collectionStats,listeningCandidates,importIntent,scoutIdentity,scoutSnapshot,validPersonalCover,
+import { nextListeningSuggestions, previewTimedListeningQueue, readTimedQueue, saveTimedQueue } from "./album-next-listen.mjs?v=3";
+import {sortRows,collectionStats,importIntent,scoutIdentity,scoutSnapshot,validPersonalCover,
   PERSONAL_ART_KEY,readPersonalCovers,commitPersonalCover,previewPersonalCovers,coverEditionSearch,personalCards,readScoutPersonal} from "./album-qol-v2.mjs?v=5";
 const rawAlbumStorage = window.localStorage;
 const localStorage = openAlbumRecoveryStorage(rawAlbumStorage);
@@ -64,7 +65,7 @@ let resultMetadata = new Map();
 const comparedEditions = new Set();
 let revealedAlbum = null, revealOrigin = null, quickReview = null;
 const collectionFilters = () => ({ query: $("search").value, status: $("statusFilter").value, genre: $("genreFilter").value,
-  format: $("formatFilter").value, favoritesOnly: $("favoritesFilter").checked, favoriteIds: store.state.preferences.favoriteIds || [] });
+  format: $("formatFilter").value, metadata: $("metadataFilter").value, favoritesOnly: $("favoritesFilter").checked, favoriteIds: store.state.preferences.favoriteIds || [] });
 function revealCollectionAlbum(id) {
   if (!store.state.albums.some((album) => album.id === id)) throw new Error("Album non piu' presente.");
   if (!revealedAlbum) revealOrigin = { scroll: scrollY, limit: visibleLimit };
@@ -342,7 +343,7 @@ async function choice(title, content, actions, validate = () => true, signal) {
   footer.classList.toggle("suite-confirm-actions",actions.length===2);
   actions.forEach(([value, text]) => {
     const button = node("button", text, { value, type: "submit", class: value==="cancel"?"secondary":"primary-action" });
-    button.addEventListener("click", (event) => { if (value !== "cancel" && !validate()) event.preventDefault(); });
+    button.addEventListener("click", (event) => { if (value !== "cancel" && !validate(value)) event.preventDefault(); });
     if(!compact)button.setAttribute("form","choicePanelForm");
     footer.append(button);
   });
@@ -703,9 +704,20 @@ function editAlbumMetadata(id, trigger) {
   const tags = textarea(album.tags.join("\n"), 2);
   const collections = textarea(album.collections.join("\n"), 2);
   const notes = textarea(album.notes || "", 4, { maxlength: "100000" });
+  const listeningState = node("select", "", { "aria-label": "Stato di ascolto" });
+  listeningState.append(...Object.entries(states).map(([value, title]) => node("option", title, { value })));
+  listeningState.value = album.status;
+  const listeningRating = node("select", "", { "aria-label": "Voto" });
+  listeningRating.append(node("option", "Senza voto", { value: "" }));
+  for (let value = 0.5; value <= 5; value += 0.5) {
+    listeningRating.append(node("option", String(value).replace(".", ","), { value: String(value) }));
+  }
+  listeningRating.value = album.rating === null ? "" : String(album.rating);
+
   const entries = (value) => value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const values = () => ({ genres: [...genres], primary_genre: primary, tags: entries(tags.value),
-    collections: entries(collections.value), notes: notes.value });
+    collections: entries(collections.value), notes: notes.value, status: listeningState.value,
+    rating: listeningRating.value === "" ? null : Number(listeningRating.value) });
   const initial = JSON.stringify(values());
   const actionsDialog = $("qolActionsDialog");
   let dismissing = false, goToAlbumList = false, savedMessage = "";
@@ -731,7 +743,8 @@ function editAlbumMetadata(id, trigger) {
       dialog.close();
     } catch (error) { suiteFeedback(feedback, error.message, "error"); }
   });
-  form.append(node("p", `${album.artist} · ${album.name}`), genresHeading, emptyGenres, genresList,
+  form.append(node("p", `${album.artist} · ${album.name}`),
+    withLabel("Stato di ascolto", listeningState), withLabel("Voto", listeningRating), genresHeading, emptyGenres, genresList,
     withLabel("Aggiungi un genere esistente", genreSelect), withLabel("Nuovo genere", newGenre), addGenre,
     withLabel("Genere principale", primarySelect), withLabel("Note", notes), withLabel("Tag (uno per riga)", tags),
     withLabel("Collezioni (una per riga)", collections), feedback);
@@ -1042,8 +1055,8 @@ function render() {
     else if (control.startsWith("physical-")) $("search").focus({ preventScroll: true });
   }
   const chips=$("qolChips");chips.replaceChildren();
-  for(const id of ["search","statusFilter","genreFilter","formatFilter","favoritesFilter"]){const control=$(id),active=id==="favoritesFilter"?control.checked:control.value;if(!active)continue;const label=id==="favoritesFilter"?"Preferiti":id==="search"?control.value:control.selectedOptions[0]?.textContent;const chip=node("button",label+" ×",{type:"button",class:"secondary"});chip.addEventListener("click",()=>{if(id==="favoritesFilter")control.checked=false;else control.value="";control.dispatchEvent(new Event(id==="search"?"input":"change"))});chips.append(chip)}
-  const activeFilters=["statusFilter","genreFilter","formatFilter","favoritesFilter"].filter(id=>id==="favoritesFilter"?$(id).checked:!!$(id).value).length;
+  for(const id of ["search","statusFilter","genreFilter","formatFilter","metadataFilter","favoritesFilter"]){const control=$(id),active=id==="favoritesFilter"?control.checked:control.value;if(!active)continue;const label=id==="favoritesFilter"?"Preferiti":id==="search"?control.value:control.selectedOptions[0]?.textContent;const chip=node("button",label+" ×",{type:"button",class:"secondary"});chip.addEventListener("click",()=>{if(id==="favoritesFilter")control.checked=false;else control.value="";control.dispatchEvent(new Event(id==="search"?"input":"change"))});chips.append(chip)}
+  const activeFilters=["statusFilter","genreFilter","formatFilter","metadataFilter","favoritesFilter"].filter(id=>id==="favoritesFilter"?$(id).checked:!!$(id).value).length;
   $("collectionFilterCount").hidden=!activeFilters;$("collectionFilterCount").textContent=String(activeFilters);$("openCollectionFilters").setAttribute("aria-label","Filtri"+(activeFilters?" ("+activeFilters+" attivi)":""));
   if(activeFilters){const reset=node("button","Azzera",{type:"button",class:"secondary"});reset.onclick=()=>clearCollectionFilters();chips.append(reset)}
   for(const btn of document.querySelectorAll("[data-collection-view]"))btn.setAttribute("aria-pressed",String(btn.dataset.collectionView===$("qolView").value));
@@ -1433,15 +1446,15 @@ const dockObserver = new ResizeObserver(() => {
   document.documentElement.style.setProperty("--dock-height", `${Math.ceil($("collectionDock").getBoundingClientRect().height)}px`);
 });
 dockObserver.observe($("collectionDock"));
-function clearCollectionFilters(){for(const id of ["statusFilter","genreFilter","formatFilter"])$(id).value="";$("favoritesFilter").checked=false;revealedAlbum=null;revealOrigin=null;visibleLimit=40;closeAlbumOptions();render()}
+function clearCollectionFilters(){for(const id of ["statusFilter","genreFilter","formatFilter","metadataFilter"])$(id).value="";$("favoritesFilter").checked=false;revealedAlbum=null;revealOrigin=null;visibleLimit=40;closeAlbumOptions();render()}
 $("openCollectionFilters").addEventListener("click",()=>$("collectionFilters").showModal());
 $("openCollectionTools").addEventListener("click",()=>$("collectionTools").showModal());
 $("resetCollectionFilters").addEventListener("click",clearCollectionFilters);
 for(const btn of document.querySelectorAll("[data-collection-view]"))btn.addEventListener("click",()=>{$("qolView").value=btn.dataset.collectionView;$("qolView").dispatchEvent(new Event("change"));});
-for(const id of ["qolStats","qolPick","qolMulti","openQuickReview"])$(id).addEventListener("click",()=>{if($("collectionTools").open)$("collectionTools").close()},true);
+for(const id of ["qolStats","qolPick","qolQueue","qolMulti","openQuickReview"])$(id).addEventListener("click",()=>{if($("collectionTools").open)$("collectionTools").close()},true);
 
-const qolFields=["search","statusFilter","genreFilter","formatFilter","favoritesFilter","qolSort","qolView"];
-function qolApplyView(view){for(const id of qolFields){if(!(id in view))continue;const el=$(id);if(el.type==="checkbox")el.checked=!!view[id];else if(el.tagName!=="SELECT"||[...el.options].some(o=>o.value===view[id]))el.value=view[id]}qolReverse=!!view.reverse;$("qolReverse").setAttribute("aria-pressed",String(qolReverse));visibleLimit=40;revealedAlbum=null;revealOrigin=null;render()}
+const qolFields=["search","statusFilter","genreFilter","formatFilter","metadataFilter","favoritesFilter","qolSort","qolView"];
+function qolApplyView(view){for(const id of qolFields){if(id==="metadataFilter")$(id).value="";if(!(id in view))continue;const el=$(id);if(el.type==="checkbox")el.checked=!!view[id];else if(el.tagName!=="SELECT"||[...el.options].some(o=>o.value===view[id]))el.value=view[id]}qolReverse=!!view.reverse;$("qolReverse").setAttribute("aria-pressed",String(qolReverse));visibleLimit=40;revealedAlbum=null;revealOrigin=null;render()}
 function qolCurrent(){return Object.fromEntries([...qolFields.map(id=>[id,$(id).type==="checkbox"?$(id).checked:$(id).value]),["reverse",qolReverse]])}
 function qolSaved(){const data=qolRead("views",[]);return Array.isArray(data)?data.filter(x=>x&&typeof x.name==="string"&&x.view).slice(0,30):[]}
 function qolRefreshSaved(){ $("qolSaved").replaceChildren(node("option","Scegli una vista",{value:""}),...qolSaved().map((x,i)=>node("option",x.name,{value:String(i)})))}
@@ -1489,7 +1502,109 @@ $("qolArtExport").addEventListener("click",async()=>{if(!store||!await suiteConf
 $("qolActionsClose").addEventListener("click",()=>$("qolActionsDialog").close());$("qolActionsDialog").addEventListener("close",()=>{const origin=qolActionsOrigin;qolActionsOrigin=null;const active=document.activeElement,restoreFocus=!active||active===document.body||active===document.documentElement||origin?.options.contains(active)||$("qolActionsDialog").contains(active);if(origin?.options.isConnected){$("qolActionsBody").querySelector(".suite-supports")?.remove();for(const c of [...origin.options.children].slice(1))c.remove();if(origin.footer&&origin.card.isConnected)origin.card.insertBefore(origin.footer,origin.options);origin.options.append(...$("qolActionsBody").children)}else $("qolActionsBody").replaceChildren();render();if(restoreFocus&&!document.querySelector("dialog[open]"))[...$("albumList").children].find(c=>c.dataset.id===origin?.id)?.querySelector(".album-options>summary")?.focus({preventScroll:true})});
 $("qolGenreApply").addEventListener("click",async()=>{const g=$("qolGenre").value.trim();if(!g||!qolSelection.size||busy)return;if(await suiteConfirm("Aggiungere il genere a "+qolSelection.size+" album?")){if(mutate(()=>store.addGenreMany([...qolSelection],g)))$("qolClear").click()}});
 for(const [id,format] of [["qolCD","cd"],["qolVinyl","vinyl"]])$(id).addEventListener("click",async()=>{if(!qolSelection.size||busy)return;if(await suiteConfirm("Segnare "+qolSelection.size+" supporti come posseduti?")){if(mutate(()=>store.addPhysicalMany([...qolSelection],format)))$("qolClear").click()}});
-$("qolPick").addEventListener("click",()=>run(async()=>{const timeLabel=node("label","Minuti disponibili (0 = nessun limite)"),minutesInput=node("input","",{type:"number",min:"0",max:"1440",value:"60"});timeLabel.append(minutesInput);const ratingLabel=node("label","Voto minimo (0 = qualsiasi)"),ratingInput=node("select");for(const v of [0,2,3,3.5,4,4.5,5])ratingInput.append(node("option",v===0?"Qualsiasi":String(v).replace(".",","),{value:String(v)}));ratingLabel.append(ratingInput);if(await choice("Cosa ascolto oggi?",[node("p","Uso anche i filtri correnti: genere, stato, supporto e preferiti."),timeLabel,ratingLabel],[["cancel","Annulla"],["pick","Suggerisci"]])!=="pick")return;const minutes=Number(minutesInput.value),minRating=Number(ratingInput.value);if(!Number.isFinite(minutes)||minutes<0||minutes>1440)return;const {visible}=collectionRows(store.state.albums,store.state.physical,collectionFilters()),candidates=listeningCandidates(visible,store.durations(),minutes,minRating);if(!candidates.length){report("Nessun album compatibile con i filtri e la durata.");return}const picked=candidates[Math.floor(Math.random()*candidates.length)];if(await choice("Cosa ascolto oggi?",[node("p",picked.artist+" — "+picked.name)], [["cancel","Chiudi"],["show","Mostra album"]])==="show")revealCollectionAlbum(picked.id)}));
+$("qolPick").addEventListener("click", () => run(async () => {
+  const timeLabel = node("label", "Minuti disponibili (0 = nessun limite)");
+  const minutesInput = node("input", "", { type:"number", min:"0", max:"1440", value:"60" });
+  timeLabel.append(minutesInput);
+  const ratingLabel = node("label", "Voto minimo");
+  const ratingInput = node("select");
+  for (const value of [0,2,3,3.5,4,4.5,5]) {
+    ratingInput.append(node("option", value ? String(value).replace(".", ",") : "Qualsiasi", { value:String(value) }));
+  }
+  ratingLabel.append(ratingInput);
+  if (await choice("Cosa ascolto oggi?", [
+    node("p", "Scelgo solo da Da ascoltare, rispettando i filtri attivi. Con un limite di tempo considero solo gli album con durata nota."),
+    timeLabel, ratingLabel
+  ], [["cancel","Annulla"],["pick","Suggerisci"]]) !== "pick") return;
+  const minutes = Number(minutesInput.value), minRating = Number(ratingInput.value);
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
+    report("Inserisci un numero di minuti da 0 a 1440.", true);
+    return;
+  }
+  const { visible } = collectionRows(store.state.albums, store.state.physical, collectionFilters());
+  const suggestions = nextListeningSuggestions(visible, store.state.albums, store.durations(), minutes, minRating);
+  if (!suggestions.length) {
+    await choice("Cosa ascolto oggi?", [node("p", "Nessun album in Da ascoltare corrisponde ai filtri. Se non conosci le durate, riprova con 0 minuti.")], [["cancel","Chiudi"]]);
+    return;
+  }
+  for (const [index, { row, artistMatch, commonGenres }] of suggestions.entries()) {
+    const reason = artistMatch ? "Hai già segnato come Piaciuto un album di questo artista."
+      : commonGenres.length ? "Generi in comune con i tuoi Piaciuto: " + commonGenres.slice(0,3).join(", ") + "."
+      : "Scelto dalla tua lista con i filtri attivi, senza un’affinità verificabile.";
+    const actions = [["cancel","Chiudi"],["show","Mostra album"]];
+    if (index + 1 < suggestions.length) actions.push(["next","Altro suggerimento"]);
+    const selected = await choice("Cosa ascolto oggi?", [
+      node("p", row.artist + " — " + row.name),
+      node("p", reason),
+      node("p", "Uso i tuoi giudizi attuali, non la data in cui hai segnato Piaciuto.")
+    ], actions);
+    if (selected === "show") { revealCollectionAlbum(row.id); return; }
+    if (selected !== "next") return;
+  }
+}));
+
+$("qolQueue").addEventListener("click", async () => {
+  await run(async () => {
+    const title = "Coda per tempo disponibile";
+    const saved = readTimedQueue(localStorage);
+    const lock = navigator.locks?.request
+      ? (name, action) => navigator.locks.request(name, action) : null;
+    const label = node("label", "Minuti disponibili");
+    const input = node("input", "", { type:"number", min:"1", max:"1440", step:"1", value:"90", inputmode:"numeric", required:"" });
+    label.append(input);
+    const actions = [["cancel","Annulla"],["preview","Mostra anteprima"]];
+    if (saved.ids.length) actions.push(["saved","Apri coda salvata"]);
+    const selected = await choice(title, [node("p", "Anteprima da Da ascoltare con i filtri attivi. Gli album senza durata non entrano nella coda."), label],
+      actions, action => action !== "preview" || input.reportValidity());
+    if (selected === "saved") {
+      const current = readTimedQueue(localStorage);
+      const albumsById = new Map(store.state.albums.map(album => [album.id, album]));
+      const list = node("ol"), durations = store.durations();
+      for (const id of current.ids) {
+        const album = albumsById.get(id);
+        list.append(node("li", album
+          ? album.artist + " — " + album.name + (durations[id] ? " · " + durationText(durations[id]) : " · durata non disponibile")
+          : "Album non più presente nella raccolta"));
+      }
+      const body = [node("p", "Coda su questo profilo del browser. Non sincronizzata e non inclusa nel backup musicale.")];
+      body.push(current.ids.length ? list : node("p", "Non c’è una coda salvata."));
+      const commands = [["cancel","Torna alla raccolta"]];
+      if (lock && current.ids.length) commands.push(["clear","Svuota coda"]);
+      if (await choice("Coda salvata", body, commands) === "clear" &&
+          await suiteConfirm("Svuotare solo la coda salvata su questo profilo? La raccolta rimane invariata.")) {
+        await saveTimedQueue(localStorage, [], current.snapshot, lock);
+        report("Coda locale svuotata.");
+      }
+      return;
+    }
+    if (selected !== "preview") return;
+    const { visible } = collectionRows(store.state.albums, store.state.physical, collectionFilters());
+    const minutes = Number(input.value);
+    const plan = previewTimedListeningQueue(visible, store.durations(), minutes);
+    const body = [node("p", plan.entries.length
+      ? "Totale: " + durationText(plan.durationMs) + " su " + minutes + " min disponibili."
+      : "Nessun album con durata nota rientra nel tempo e nei filtri scelti.")];
+    if (plan.missing) body.push(node("p", "Album esclusi perché senza durata: " + plan.missing + "."));
+    if (plan.duplicates) body.push(node("p", "Edizioni simili escluse: " + plan.duplicates + "."));
+    if (plan.entries.length) {
+      const list = node("ol");
+      for (const { album, duration } of plan.entries) {
+        list.append(node("li", album.artist + " — " + album.name + " · " + durationText(duration)));
+      }
+      body.push(list, node("p", lock
+        ? "Se la salvi, la coda resta su questo profilo e non avvia la riproduzione."
+        : "Il salvataggio sicuro non è disponibile in questo browser. L’anteprima non avvia la riproduzione."));
+    }
+    const commands = [["cancel","Torna alla raccolta"]];
+    if (lock && plan.entries.length) commands.push(["save", saved.ids.length ? "Sostituisci coda locale" : "Salva coda su questo dispositivo"]);
+    if (await choice(title, body, commands) === "save") {
+      await saveTimedQueue(localStorage, plan.entries.map(({ album }) => album.id), saved.snapshot, lock);
+      report("Coda salvata su questo profilo, senza modificare la raccolta.");
+    }
+  });
+  if (!document.querySelector("dialog[open]")) $("openCollectionTools").focus({ preventScroll:true });
+});
+
 // Restore the current view and scroll only within this browser session.
 let resume=null;try{resume=JSON.parse(sessionStorage.getItem("accord-qol:resume")||"null")}catch{}
 if(resume&&resume.view&&!new URL(location.href).searchParams.has("code")&&!location.hash){qolApplyView(resume.view);visibleLimit=Math.max(40,Math.min(20000,Number(resume.limit)||40));render();requestAnimationFrame(()=>window.scrollTo({top:Math.max(0,Number(resume.scroll)||0),behavior:"auto"}))}else render();
@@ -1502,7 +1617,7 @@ $("collectionHome").addEventListener("click", () => {
 $("search").addEventListener("input", () => {
   revealedAlbum = null; revealOrigin = null; visibleLimit = 40; closeAlbumOptions(); render();
 });
-["statusFilter", "genreFilter", "formatFilter", "favoritesFilter"].forEach((id) => $(id).addEventListener("change", () => {
+["statusFilter", "genreFilter", "formatFilter", "metadataFilter", "favoritesFilter"].forEach((id) => $(id).addEventListener("change", () => {
   revealedAlbum = null; revealOrigin = null; visibleLimit = 40; closeAlbumOptions(); render();
 }));
 $("moreAlbums").addEventListener("click", () => { visibleLimit += 40; render(); });

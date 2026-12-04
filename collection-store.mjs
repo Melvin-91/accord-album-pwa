@@ -12,7 +12,7 @@ const QUEUE_KEY = "accord-listening-queue-v1";
 const PROVENANCE_KEY = "accord-music-completion-provenance-v1";
 const PENDING_LIBRARY_KEY = "accord-library-sync-pending-v1";
 const albums = (records) => validateDocument({ format: "accord-album-collection", version: 4, albums: records });
-const METADATA_FIELDS = ["genres", "primary_genre", "notes", "tags", "collections"];
+const METADATA_FIELDS = ["genres", "primary_genre", "notes", "tags", "collections", "status", "rating"];
 const metadataValue = (album, field) => field === "notes" ? album.notes ?? "" : album[field];
 const sameMetadata = (a, b, field) => JSON.stringify(metadataValue(a, field)) === JSON.stringify(metadataValue(b, field));
 const metadataIdentity = (album) => [album.id, album.artist, album.name, album.url, album.year];
