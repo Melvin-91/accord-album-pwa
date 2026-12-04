@@ -107,6 +107,28 @@ test("first Album preview only reads a private unified library and returns count
   assert.deepEqual(store.state.albums, []);
 });
 
+test("first Album preview counts notes only when provided and nonblank", async () => {
+  const absent = album("C".repeat(22), "No notes");
+  const empty = album("D".repeat(22), "Empty notes", { notes: "" });
+  const whitespace = album("E".repeat(22), "Whitespace notes", { notes: "  \t " });
+  const document = previewLibrary();
+  document.music.albums.push(absent, empty, whitespace);
+  assert.equal(Object.hasOwn(document.music.albums[1], "notes"), false);
+  const remote = github({ "library.json": document }), storage = disk(), store = createCollectionStore(storage);
+  const sync = createCollectionSync({ storage, store, covers, unified: true, fetch(url, opts) {
+    assert.equal(opts.method, "GET");
+    return remote.request(url, opts);
+  } });
+  const preview = await sync.previewInitialLibrary();
+  assert.equal(preview.albums, 4);
+  assert.equal(preview.notes, 1);
+  assert.equal(storage.getItem(COLLECTION_KEY), null);
+  await sync.downloadInitialLibrary(preview, { lock: testDownloadLock });
+  assert.equal(store.state.albums.find(album => album.id === debut.id).notes, debut.notes);
+  assert.equal(store.state.albums.length, 4);
+  assert.deepEqual(remote.writes, []);
+});
+
 test("first Album preview never falls back to legacy or reads a nonempty profile", async () => {
   const remote = github({ "albums.json": legacyMusic([debut]) }), empty = disk();
   const sync = createCollectionSync({ storage: empty, store: createCollectionStore(empty), covers, unified: true, fetch: remote.request });
