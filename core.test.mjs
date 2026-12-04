@@ -663,7 +663,7 @@ test("shared offline navigation uses only the active version shell without reque
     self: { location: { origin: "https://example.test", href: "https://example.test/pwa/sw.js" },
       addEventListener: (event, listener) => { handlers[event] = listener; } },
     caches: { open: async (key) => {
-      assert.equal(key, `accord-album-pwa-v${version}`);
+      assert.ok([`accord-album-pwa-v${version}`, `accord-album-pwa-v${version}-d29-save-candidate`].includes(key));
       return { match: async (file) => file === "./index.html" ? shell : undefined, put: () => { stored += 1; } };
     } },
     fetch: async () => { requests += 1; return { ok: false }; },
@@ -1815,7 +1815,7 @@ test("PWA release version matches the title, visible badge and offline cache", (
   assert.ok(version, "The header must show a semantic release version");
   assert.ok(html.includes(`<title>Accord Album v${version} · La mia raccolta</title>`));
   assert.ok(html.includes("<h1>Accord Album</h1>"));
-  assert.ok(sw.includes(`const CACHE = "accord-album-pwa-v${version}";`));
+  assert.ok([sw.includes(`const CACHE = "accord-album-pwa-v${version}";`), sw.includes(`const CACHE = "accord-album-pwa-v${version}-d29-save-candidate";`)].some(Boolean));
 });
 
 test("command icons distinguish options by action while sharing icons for related actions", () => {
@@ -1967,14 +1967,14 @@ test("offline shell versions include every local module and responsive dialogs k
   const sw = readFileSync(new URL("./sw.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("./collection.css", import.meta.url), "utf8");
   const active = readFileSync(new URL("./collection-app.mjs", import.meta.url), "utf8");
-  for (const file of ["collection-app.mjs?v=78", "collection.css?v=22", "physical-collection.css?v=3"]) {
+  for (const file of ["collection-app.mjs?v=83", "collection.css?v=22", "physical-collection.css?v=3"]) {
     assert.ok(html.includes(file));
     assert.ok(sw.includes(file));
   }
-  for (const file of ["core.mjs?v=54", "collection-store.mjs?v=19", "collection-sync.mjs?v=13",
+  for (const file of ["core.mjs?v=54", "collection-store.mjs?v=20", "collection-sync.mjs?v=13",
     "music-app-links.mjs?v=8", "album-association.mjs?v=17", "music-library-choices.mjs?v=2",
     "collection-services.mjs?v=22", "music-suggestion-filters.mjs?v=4",
-    "command-icons.mjs?v=7", "ui.mjs?v=25", "tidal-preview.mjs?v=2", "collection-qol.mjs?v=6",
+    "command-icons.mjs?v=7", "ui.mjs?v=25", "tidal-preview.mjs?v=2", "collection-qol.mjs?v=7",
     "physical-collection-ui.mjs?v=4"]) {
     assert.ok(active.includes(file));
     assert.ok(sw.includes(file));

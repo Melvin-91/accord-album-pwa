@@ -128,7 +128,17 @@ export function collectionRows(albums, physicalRecords, filters = {}) {
     }
   }
   const format = filters.format;
-  const visible = filteredCollection(rows, filters).filter(({ physical }) => {
+  const visible = filteredCollection(rows, filters).filter(({ album, physical }) => {
+    const metadata = filters.metadata;
+    if (["rated", "unrated", "notes", "no-notes"].includes(metadata)) {
+      // Only album cards have user rating/note fields. A support without an
+      // associated card is neither an unrated nor a no-notes album.
+      if (!album) return false;
+      const hasRating = Number.isFinite(album.rating);
+      const hasNotes = typeof album.notes === "string" && Boolean(album.notes.trim());
+      if (metadata === "rated" && !hasRating || metadata === "unrated" && hasRating ||
+          metadata === "notes" && !hasNotes || metadata === "no-notes" && hasNotes) return false;
+    }
     if (format === "cd") return Boolean(physical?.cd);
     if (format === "vinyl") return Boolean(physical?.vinyl);
     if (format === "both") return physical?.cd && physical?.vinyl;

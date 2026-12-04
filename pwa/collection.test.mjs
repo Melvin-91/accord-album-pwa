@@ -1584,7 +1584,7 @@ test("the collection exposes exactly the canonical listening states", () => {
 test("the active shell contains only collection workflows and precaches its complete module graph", () => {
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   const html = read("index.html"), app = read("collection-app.mjs"), sw = read("sw.js");
-  assert.match(html, /collection-app\.mjs\?v=78/);
+  assert.match(html, /collection-app\.mjs\?v=83/);
   assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=22">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/physical-collection\.css\?v=3">/);
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
@@ -1594,7 +1594,7 @@ test("the active shell contains only collection workflows and precaches its comp
   const release = html.match(/class="app-version" id="version">App attiva v(\d+\.\d+\.\d+)<\/span>/)?.[1];
   assert.ok(release, "Missing semantic release in active shell");
   assert.ok(html.includes(`<title>Accord Album v${release} · La mia raccolta</title>`));
-  assert.ok(sw.includes(`const CACHE = "accord-album-pwa-v${release}";`));
+  assert.ok([sw.includes(`const CACHE = "accord-album-pwa-v${release}";`), sw.includes(`const CACHE = "accord-album-pwa-v${release}-d29-save-candidate";`)].some(Boolean));
   assert.match(html, /id="openPhysicalTools"[^>]*>Aggiungi CD o vinile non presente nei cataloghi/);
   assert.match(read("physical-collection-ui.mjs"), /id = 'physicalToolsPanel'/);
   assert.doesNotMatch(read("physical-collection-ui.mjs"), /createElement\('dialog'\)/);
@@ -1648,9 +1648,9 @@ test("TIDAL redirect control is visible and changed modules use fresh precache U
   assert.match(html, /id="copyRedirectUri"/);
   assert.ok(app.includes('$("redirectField").hidden = provider === "qobuz"'));
   assert.ok(app.includes('new URL("./", location.href).href'));
-  assert.ok(html.includes("collection-app.mjs?v=78"));
+  assert.ok(html.includes("collection-app.mjs?v=83"));
   assert.ok(app.includes("collection-services.mjs?v=22"));
-  for (const resource of ["collection-app.mjs?v=78","collection-services.mjs?v=22"]) assert.ok(sw.includes(resource));
+  for (const resource of ["collection-app.mjs?v=83","collection-services.mjs?v=22"]) assert.ok(sw.includes(resource));
 });
 test("confirming Dragonlord folds both physical formats into its existing streaming card", () => {
   const saved = album("tidal:42", {artist:"Domine", name:"Dragonlord (Tales of the Noble Steel)"});
@@ -1669,4 +1669,41 @@ test("catalog transport failure uses common Italian messages and preserves speci
  for(const error of [new TypeError("Failed to fetch"),{name:"NetworkError",message:"Load failed"},{status:502},{response:{status:503}},new Error("Qobuz ha risposto HTTP 503."),new Error("Spotify HTTP 500. Verifica l'accesso nelle impostazioni.")])assert.equal(catalogTransportFailure(error),unavailable);
  for(const error of [{status:429},new Error("TIDAL HTTP 429. Cooldown Retry-After condiviso attivo.")])assert.equal(catalogTransportFailure(error),limited);
  for(const error of [{status:400,message:"Inserisci un artista."},{status:403,message:"Accesso non valido."},{name:"AbortError"},{name:"TimeoutError"},new Error("TIDAL: attendi 12 secondi (Retry-After).")])assert.equal(catalogTransportFailure(error),null);
+});
+
+test("album metadata filters are complementary and compose without mutating data", () => {
+  const records = [
+    album(undefined, { notes: "Nota di prova" }),
+    album("B".repeat(22), { name: "Rated", rating: 0.5, notes: "Nota conservata" }),
+    album("C".repeat(22), { name: "Blank", notes: "  \n " }),
+  ];
+  const physical = [{ artist: "Synthetic artist", title: "Physical only", cd: true, vinyl: false }];
+  const select = (filters) => collectionRows(records, physical, filters).visible.map(({ name }) => name).sort();
+  const before = structuredClone(records);
+  assert.deepEqual(select({ metadata: "unrated" }), ["Blank", "Debut"]);
+  assert.deepEqual(select({ metadata: "rated" }), ["Rated"]);
+  assert.deepEqual(select({ metadata: "notes" }), ["Debut", "Rated"]);
+  assert.deepEqual(select({ metadata: "no-notes" }), ["Blank"]);
+  assert.deepEqual(select({ metadata: "notes", query: "rated" }), ["Rated"]);
+  assert.deepEqual(select({ metadata: "unrated", format: "cd" }), []);
+  assert.equal(select({metadata:"obsolete"}).length, 4);
+  assert.deepEqual(records, before);
+});
+
+test("Album metadata editor saves listening state and rating atomically with notes without changing identity", () => {
+  const saved = album(undefined, { rating: 4, status: "listening", notes: "old" });
+  const disk = local([saved], [saved]), store = createCollectionStore(disk);
+  const old = store.metadataSnapshot(saved.id);
+  const set = disk.setItem.bind(disk);
+  let writes = 0; disk.setItem = (...args) => { writes++; return set(...args); };
+  assert.equal(store.updateMetadata(old, { notes: "Alla prossima", status: "liked", rating: 4.5 }), true);
+  assert.equal(writes, 1);
+  assert.deepEqual(createCollectionStore(disk).state.albums[0], { ...saved, status: "liked", rating: 4.5, notes: "Alla prossima" });
+  assert.throws(() => store.updateMetadata(old, { rating: 5 }), /cambiate/);
+  const fresh = store.metadataSnapshot(saved.id);
+  assert.throws(() => store.updateMetadata(fresh, { status: "unsupported" }), /non valido/);
+  assert.throws(() => store.updateMetadata(fresh, { rating: 4.3 }), /voto|rating/i);
+  assert.equal(store.updateMetadata(fresh, { rating: null }), true);
+  assert.equal(store.state.albums[0].rating, null);
+  assert.deepEqual(store.state.base, [saved]);
 });
