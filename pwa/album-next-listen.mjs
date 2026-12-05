@@ -77,6 +77,19 @@ export function readTimedQueue(storage) {
     return { snapshot, ids: queuePayload(value.ids).ids };
   } catch { throw queueError(); }
 }
+/** Adjust only entries already in this device's saved queue; emptying stays a separate action. */
+export function editTimedQueue(ids, index, direction) {
+  const { ids: next } = queuePayload(ids);
+  if (!Number.isInteger(index) || index < 0 || index >= next.length
+      || !["up", "down", "remove"].includes(direction)) throw queueError();
+  if (direction === "remove") {
+    if (next.length > 1) next.splice(index, 1);
+  } else {
+    const target = index + (direction === "up" ? -1 : 1);
+    if (target >= 0 && target < next.length) [next[index], next[target]] = [next[target], next[index]];
+  }
+  return next;
+}
 /** One bounded local write, refusal on absence of lock, corruption or stale preview. */
 export async function saveTimedQueue(storage, ids, expected, lock) {
   const encoded = ids?.length === 0 && Array.isArray(ids) ? null : JSON.stringify(queuePayload(ids));

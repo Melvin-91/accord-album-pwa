@@ -5,7 +5,7 @@ import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntent
 import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
-import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=22";
+import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=23";
 import { createCollectionSync } from "./collection-sync.mjs?v=16";
 import { configureMusicAppLink, openAssociatedEditionDialog, selectedMusicEdition, setTidalAlbumLinkResolver,
   webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=8";
@@ -21,7 +21,7 @@ import { PHYSICAL_KEY, physicalKey } from "./physical-collection.mjs?v=2";
 import { RECENT_CATALOG_SEARCHES, recentCatalogSearches, rememberCatalogSearch, clearCatalogSearches, catalogSearchCorrections,
   collectionRows, collectionGenres, collectionAnomalies, statusSelectionPreview, catalogSearchFields, catalogSearchInput, catalogTransportFailure } from "./collection-qol.mjs?v=10";
 
-import { previewTimedListeningQueue, readTimedQueue, saveTimedQueue } from "./album-next-listen.mjs?v=5";
+import { previewTimedListeningQueue, readTimedQueue, saveTimedQueue, editTimedQueue } from "./album-next-listen.mjs?v=6";
 import { describeAlbumSuggestions } from "./autopilot-listening-seed.mjs?v=1";
 import {sortRows,collectionStats,importIntent,scoutIdentity,scoutSnapshot,validPersonalCover,
   PERSONAL_ART_KEY,readPersonalCovers,commitPersonalCover,previewPersonalCovers,coverEditionSearch,personalCards,readScoutPersonal} from "./album-qol-v2.mjs?v=5";
@@ -1549,7 +1549,32 @@ function scoutStatus(){ $("qolScoutStatus").textContent=scoutImported?"Backup im
 $("qolScoutRead").addEventListener("click",()=>run(async()=>{if(albumRecoveryProfile())throw Error("Profilo recuperato locale: collegamento a Scout disattivato.");scoutImported=await readScoutPersonal(localStorage.getItem("accord-album-token"));qolWrite("scout-import",scoutImported);scoutStatus();report("Dati Scout aggiornati in sola lettura.")}));
 $("qolArtExport").addEventListener("click",async()=>{if(!store||!await suiteConfirm("Esportare le schede degli album per Scout? Saranno incluse solo le copertine personali autorizzate, non gli accessi o le copertine dei servizi musicali."))return;const {visible}=collectionRows(store.state.albums,store.state.physical);const content=JSON.stringify(personalCards(visible,personalArt));const url=URL.createObjectURL(new Blob([content],{type:"application/json"})),link=node("a","",{href:url,download:"accord-schede-personali.json"});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)});
 $("qolActionsClose").addEventListener("click",()=>$("qolActionsDialog").close());$("qolActionsDialog").addEventListener("close",()=>{const origin=qolActionsOrigin;qolActionsOrigin=null;const active=document.activeElement,restoreFocus=!active||active===document.body||active===document.documentElement||origin?.options.contains(active)||$("qolActionsDialog").contains(active);if(origin?.options.isConnected){$("qolActionsBody").querySelector(".suite-supports")?.remove();for(const c of [...origin.options.children].slice(1))c.remove();if(origin.footer&&origin.card.isConnected)origin.card.insertBefore(origin.footer,origin.options);origin.options.append(...$("qolActionsBody").children)}else $("qolActionsBody").replaceChildren();render();if(restoreFocus&&!document.querySelector("dialog[open]"))[...$("albumList").children].find(c=>c.dataset.id===origin?.id)?.querySelector(".album-options>summary")?.focus({preventScroll:true})});
-$("qolGenreApply").addEventListener("click",async()=>{const g=$("qolGenre").value.trim();if(!g||!qolSelection.size||busy)return;if(await suiteConfirm("Aggiungere il genere a "+qolSelection.size+" album?")){if(mutate(()=>store.addGenreMany([...qolSelection],g)))$("qolClear").click()}});
+$("qolGenreApply").addEventListener("click", async () => {
+  if (busy || !store || $("choiceDialog").open) return;
+  const openedStore = store;
+  try {
+    const draft = openedStore.bulkGenreSnapshot([...qolSelection], $("qolGenre").value);
+    const changed = draft.rows.filter(row => !row.existing).length;
+    if (!changed) { report("Il genere è già presente negli album selezionati. Nessuna modifica."); return; }
+    const { visible } = collectionRows(store.state.albums, store.state.physical, collectionFilters());
+    const matching = new Set(visible.map(row => row.id));
+    const outside = draft.rows.filter(row => !matching.has(row.id)).length;
+    const parts = [node("p", `Genere da aggiungere: ${draft.genre}. Cambierebbero: ${changed} · Invariati: ${draft.rows.length - changed}.`)];
+    if (outside) parts.push(node("p", `Selezionati fuori dai filtri attivi: ${outside}.`));
+    parts.push(node("p", "Il genere principale già assegnato non cambia. Se manca, il nuovo genere diventa il principale."));
+    const list = node("ul");
+    for (const row of draft.rows.slice(0, 50)) {
+      list.append(node("li", `${row.artist} · ${row.name}: ${row.existing ? "genere già presente" : "genere da aggiungere"}${matching.has(row.id) ? "" : " (fuori dai filtri)"}`));
+    }
+    parts.push(list);
+    if (draft.rows.length > 50) parts.push(node("p", `Altri album selezionati non elencati: ${draft.rows.length - 50}.`));
+    if (await choice("Conferma aggiunta genere", parts, [["cancel", "Annulla"], ["apply", "Conferma aggiunta"]]) !== "apply") return;
+    if (busy || store !== openedStore) throw new Error("La raccolta è cambiata. Riapri la conferma.");
+    const saved = openedStore.applyBulkGenre(draft);
+    $("qolClear").click();
+    if (saved) report(`Genere aggiunto a ${saved} album sul dispositivo. Sincronizza per aggiornare la raccolta condivisa.`);
+  } catch (error) { report(error.message, true); }
+});
 for(const [id,format] of [["qolCD","cd"],["qolVinyl","vinyl"]])$(id).addEventListener("click",async()=>{if(!qolSelection.size||busy)return;if(await suiteConfirm("Segnare "+qolSelection.size+" supporti come posseduti?")){if(mutate(()=>store.addPhysicalMany([...qolSelection],format)))$("qolClear").click()}});
 $("qolPick").addEventListener("click", () => run(async () => {
   const title = "Cosa ascolto oggi?";
@@ -1622,20 +1647,73 @@ $("qolQueue").addEventListener("click", async () => {
       const current = readTimedQueue(localStorage);
       const albumsById = new Map(store.state.albums.map(album => [album.id, album]));
       const list = node("ol"), durations = store.durations();
-      for (const id of current.ids) {
+      const names = id => {
         const album = albumsById.get(id);
-        list.append(node("li", album
-          ? album.artist + " — " + album.name + (durations[id] ? " · " + durationText(durations[id]) : " · durata non disponibile")
-          : "Album non più presente nella raccolta"));
-      }
+        return album ? album.artist + " — " + album.name : "Album non più presente nella raccolta";
+      };
+      const entryText = id => names(id) + (albumsById.has(id)
+        ? durations[id] ? " · " + durationText(durations[id]) : " · durata non disponibile" : "");
+      for (const id of current.ids) list.append(node("li", entryText(id)));
       const body = [node("p", "Coda su questo profilo del browser. Non sincronizzata e non inclusa nel backup musicale.")];
       body.push(current.ids.length ? list : node("p", "Non c’è una coda salvata."));
       const commands = [["cancel","Torna alla raccolta"]];
-      if (lock && current.ids.length) commands.push(["clear","Svuota coda"]);
-      if (await choice("Coda salvata", body, commands) === "clear" &&
+      if (lock && current.ids.length) commands.push(["edit","Modifica coda"],["clear","Svuota coda"]);
+      const savedAction = await choice("Coda salvata", body, commands);
+      if (savedAction === "clear" &&
           await suiteConfirm("Svuotare solo la coda salvata su questo profilo? La raccolta rimane invariata.")) {
         await saveTimedQueue(localStorage, [], current.snapshot, lock);
         report("Coda locale svuotata.");
+      } else if (savedAction === "edit" && lock) {
+        let draft = [...current.ids];
+        const rows = node("ol"), status = node("p", "", { role:"status", "aria-live":"polite" });
+        const modified = () => draft.length !== current.ids.length || draft.some((id, i) => id !== current.ids[i]);
+        const refreshSave = () => {
+          const save = $("choiceDialog").querySelector('button[value="save-edit"]');
+          if (save) save.disabled = !modified();
+        };
+        function repaint(focusIndex = -1, focusAction = "") {
+          rows.replaceChildren();
+          const focusables = [];
+          for (const [index, id] of draft.entries()) {
+            const item = node("li", "", { tabindex:"-1" }), controls = node("div", "", { class:"dialog-actions" });
+            item.append(node("p", entryText(id)), controls);
+            const buttons = {};
+            for (const [action, label, disabled] of [
+              ["up", "Sposta su", index === 0], ["down", "Sposta giù", index === draft.length - 1],
+              ["remove", "Togli dalla coda", draft.length === 1]
+            ]) {
+              const button = node("button", label, { type:"button", class:"secondary",
+                "aria-label": label + " — " + names(id) + ", posizione " + (index + 1) });
+              button.disabled = disabled;
+              button.addEventListener("click", () => {
+                draft = editTimedQueue(draft, index, action);
+                const to = action === "remove" ? Math.min(index, draft.length - 1) : index + (action === "up" ? -1 : 1);
+                repaint(to, action);
+                status.textContent = action === "remove"
+                  ? "Tolto dalla coda: " + names(id) + "."
+                  : names(id) + ": posizione " + (to + 1) + " di " + draft.length + ".";
+              });
+              buttons[action] = button; controls.append(button);
+            }
+            focusables.push({ item, buttons }); rows.append(item);
+          }
+          refreshSave();
+          const next = focusables[focusIndex];
+          if (next) {
+            const same = next.buttons[focusAction], other = Object.values(next.buttons).find(button => !button.disabled);
+            (same && !same.disabled ? same : other || next.item).focus();
+          }
+        }
+        repaint();
+        const decision = choice("Modifica coda salvata", [
+          node("p", "Cambia l’ordine o togli album solo da questa coda. La raccolta non cambia. Per togliere l’ultimo album usa «Svuota coda»."),
+          rows, status
+        ], [["cancel","Annulla"],["save-edit","Salva modifiche"]], modified);
+        refreshSave();
+        if (await decision === "save-edit" && modified()) {
+          await saveTimedQueue(localStorage, draft, current.snapshot, lock);
+          report("Coda locale aggiornata, senza modificare la raccolta.");
+        }
       }
       return;
     }

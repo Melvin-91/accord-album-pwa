@@ -81,7 +81,7 @@ export function suggestDuplicateMerge(records, favoriteIds = []) {
 }
 
 export function createCollectionStore(storage) {
-  const bulkStatusDrafts = new WeakSet();
+  const bulkStatusDrafts = new WeakSet(), bulkGenreDrafts = new WeakSet();
   let serialized = storage.getItem(COLLECTION_KEY);
   const raw = serialized === null ? {} : JSON.parse(serialized);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Raccolta locale non leggibile. Nessun dato sovrascritto.");
@@ -437,10 +437,45 @@ export function createCollectionStore(storage) {
       if([...selected].some(id=>!state.albums.some(a=>a.id===id)))throw new Error("Raccolta cambiata.");
       commit({...state,albums:state.albums.map(a=>selected.has(a.id)?validateAlbum({...a,...changes}):a)});
     },
-    addGenreMany(ids, genre) {
-      const selected=new Set(ids);
-      if(!selected.size||typeof genre!=="string"||!genre.trim()||genre.length>80||[...selected].some(id=>!state.albums.some(a=>a.id===id)))throw Error("Selezione o genere non validi.");
-      commit({...state,albums:state.albums.map(a=>selected.has(a.id)?validateAlbum({...a,genres:[...new Set([...a.genres,genre.trim()])]}):a)});
+    bulkGenreSnapshot(ids, label) {
+      const genre = typeof label === "string" ? label.trim().replace(/\s+/g, " ") : "";
+      if (!Array.isArray(ids) || !ids.length || !genre || genre.length > 80 || /[\p{Cc}\p{Cf}]/u.test(genre)) {
+        throw new Error("Seleziona almeno un album e indica un genere valido (massimo 80 caratteri).");
+      }
+      assertCurrent();
+      const byId = new Map(state.albums.map(album => [album.id, album]));
+      const rows = [...new Set(ids)].map(id => {
+        const album = byId.get(id);
+        if (!album) throw new Error("Un album selezionato non è più presente. Controlla la selezione.");
+        const existing = album.genres.some(value => value.toLocaleLowerCase() === genre.toLocaleLowerCase());
+        if (!existing && album.genres.length >= 20) {
+          throw new Error(`«${album.name}» ha già 20 generi. Deselezionalo o modifica la sua scheda.`);
+        }
+        return Object.freeze({ id, name: album.name, artist: album.artist, existing,
+          identity: JSON.stringify(metadataIdentity(album)), originalGenres: JSON.stringify(album.genres), primary: album.primary_genre });
+      });
+      const draft = Object.freeze({ rows: Object.freeze(rows), genre, syncOwner: state.syncOwner, libraryOwner: state.libraryOwner });
+      bulkGenreDrafts.add(draft);
+      return draft;
+    },
+    applyBulkGenre(draft) {
+      if (!bulkGenreDrafts.has(draft)) throw new Error("Conferma di modifica non valida.");
+      assertCurrent();
+      const byId = new Map(state.albums.map(album => [album.id, album]));
+      if (draft.syncOwner !== state.syncOwner || draft.libraryOwner !== state.libraryOwner
+          || draft.rows.some(row => {
+            const album = byId.get(row.id);
+            return !album || JSON.stringify(metadataIdentity(album)) !== row.identity
+              || JSON.stringify(album.genres) !== row.originalGenres || album.primary_genre !== row.primary;
+          })) {
+        throw new Error("La raccolta o i generi selezionati sono cambiati. Riapri la conferma.");
+      }
+      const changed = new Set(draft.rows.filter(row => !row.existing).map(row => row.id));
+      if (!changed.size) return 0;
+      const albums = state.albums.map(album => changed.has(album.id)
+        ? validateAlbum({ ...album, genres: [...album.genres, draft.genre] }) : album);
+      commit({ ...state, albums });
+      return changed.size;
     },
     addPhysicalMany(ids, format) {
       const selected=new Set(ids);
