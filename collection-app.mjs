@@ -21,7 +21,8 @@ import { PHYSICAL_KEY, physicalKey } from "./physical-collection.mjs?v=2";
 import { RECENT_CATALOG_SEARCHES, recentCatalogSearches, rememberCatalogSearch, clearCatalogSearches, catalogSearchCorrections,
   collectionRows, collectionGenres, collectionAnomalies, statusSelectionPreview, catalogSearchFields, catalogSearchInput, catalogTransportFailure } from "./collection-qol.mjs?v=10";
 
-import { nextListeningSuggestions, previewTimedListeningQueue, readTimedQueue, saveTimedQueue } from "./album-next-listen.mjs?v=5";
+import { previewTimedListeningQueue, readTimedQueue, saveTimedQueue } from "./album-next-listen.mjs?v=5";
+import { describeAlbumSuggestions } from "./autopilot-listening-seed.mjs?v=1";
 import {sortRows,collectionStats,importIntent,scoutIdentity,scoutSnapshot,validPersonalCover,
   PERSONAL_ART_KEY,readPersonalCovers,commitPersonalCover,previewPersonalCovers,coverEditionSearch,personalCards,readScoutPersonal} from "./album-qol-v2.mjs?v=5";
 const rawAlbumStorage = window.localStorage;
@@ -1551,43 +1552,56 @@ $("qolActionsClose").addEventListener("click",()=>$("qolActionsDialog").close())
 $("qolGenreApply").addEventListener("click",async()=>{const g=$("qolGenre").value.trim();if(!g||!qolSelection.size||busy)return;if(await suiteConfirm("Aggiungere il genere a "+qolSelection.size+" album?")){if(mutate(()=>store.addGenreMany([...qolSelection],g)))$("qolClear").click()}});
 for(const [id,format] of [["qolCD","cd"],["qolVinyl","vinyl"]])$(id).addEventListener("click",async()=>{if(!qolSelection.size||busy)return;if(await suiteConfirm("Segnare "+qolSelection.size+" supporti come posseduti?")){if(mutate(()=>store.addPhysicalMany([...qolSelection],format)))$("qolClear").click()}});
 $("qolPick").addEventListener("click", () => run(async () => {
+  const title = "Cosa ascolto oggi?";
   const timeLabel = node("label", "Minuti disponibili (0 = nessun limite)");
-  const minutesInput = node("input", "", { type:"number", min:"0", max:"1440", value:"60" });
+  const minutesInput = node("input", "", { type:"number", min:"0", max:"1440", step:"1", value:"0", inputmode:"numeric", required:"" });
   timeLabel.append(minutesInput);
-  const ratingLabel = node("label", "Voto minimo");
-  const ratingInput = node("select");
-  for (const value of [0,2,3,3.5,4,4.5,5]) {
+  const ratingLabel = node("label", "Voto minimo"), ratingInput = node("select");
+  for (const value of [0,3,3.5,4,4.5,5]) {
     ratingInput.append(node("option", value ? String(value).replace(".", ",") : "Qualsiasi", { value:String(value) }));
   }
   ratingLabel.append(ratingInput);
-  if (await choice("Cosa ascolto oggi?", [
-    node("p", "Scelgo solo da Da ascoltare, rispettando i filtri attivi. Con un limite di tempo considero solo gli album con durata nota."),
-    timeLabel, ratingLabel
-  ], [["cancel","Annulla"],["pick","Suggerisci"]]) !== "pick") return;
+  const scopeLabel = node("label"), scopeInput = node("input", "", {type:"checkbox"});
+  scopeLabel.append(scopeInput, document.createTextNode("Limita ai filtri attivi della raccolta"));
+  if (await choice(title, [
+    node("p", "Parto da tutta la lista Da ascoltare. Uso voti, preferiti, artisti e generi che hai già indicato. Non invento una cronologia e non cerco online."),
+    timeLabel, ratingLabel, scopeLabel
+  ], [["cancel","Annulla"],["pick","Suggerisci"]], action => action!=="pick" || minutesInput.reportValidity()) !== "pick") return;
   const minutes = Number(minutesInput.value), minRating = Number(ratingInput.value);
-  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) {
-    report("Inserisci un numero di minuti da 0 a 1440.", true);
-    return;
+  const albums=store.state.albums, favoriteIds=store.state.preferences.favoriteIds||[];
+  const candidateIds=scopeInput.checked
+    ? new Set(collectionRows(albums,store.state.physical,collectionFilters()).visible.map(row=>row.album?.id).filter(Boolean))
+    : null;
+  const result=describeAlbumSuggestions(albums,{favoriteIds,durations:store.durations(),minutes:minutes||null,minRating,candidateIds,limit:8});
+  const timeNotes=[
+   result.missingDuration ? "Senza durata nota: "+result.missingDuration+"." : "",
+   result.overTime ? "Oltre il tempo disponibile: "+result.overTime+"." : ""
+  ].filter(Boolean).join(" ");
+  if(!result.items.length){
+   const parts=[node("p",scopeInput.checked?"Nessun album in Da ascoltare corrisponde ai filtri attivi e ai limiti scelti.":"Nessun album in Da ascoltare corrisponde ai limiti scelti.")];
+   if(timeNotes)parts.push(node("p",timeNotes+" Puoi riprovare con 0 minuti."));
+   await choice(title,parts,[["cancel","Chiudi"]]);return;
   }
-  const { visible } = collectionRows(store.state.albums, store.state.physical, collectionFilters());
-  const suggestions = nextListeningSuggestions(visible, store.state.albums, store.durations(), minutes, minRating);
-  if (!suggestions.length) {
-    await choice("Cosa ascolto oggi?", [node("p", "Nessun album in Da ascoltare corrisponde ai filtri. Se non conosci le durate, riprova con 0 minuti.")], [["cancel","Chiudi"]]);
-    return;
-  }
-  for (const [index, { row, artistMatch, commonGenres }] of suggestions.entries()) {
-    const reason = artistMatch ? "Hai già segnato come Piaciuto un album di questo artista."
-      : commonGenres.length ? "Generi in comune con i tuoi Piaciuto: " + commonGenres.slice(0,3).join(", ") + "."
-      : "Scelto dalla tua lista con i filtri attivi, senza un’affinità verificabile.";
-    const actions = [["cancel","Chiudi"],["show","Mostra album"]];
-    if (index + 1 < suggestions.length) actions.push(["next","Altro suggerimento"]);
-    const selected = await choice("Cosa ascolto oggi?", [
-      node("p", row.artist + " — " + row.name),
-      node("p", reason),
-      node("p", "Uso i tuoi giudizi attuali, non la data in cui hai segnato Piaciuto.")
-    ], actions);
-    if (selected === "show") { revealCollectionAlbum(row.id); return; }
-    if (selected !== "next") return;
+  const labelReason=reason=>{
+   switch(reason.code){
+    case "favorite":return "È uno dei tuoi preferiti.";
+    case "artist":return "Nella tua raccolta hai già apprezzato un album di questo artista.";
+    case "genres":return "Generi in comune con album che apprezzi: "+reason.labels.join(", ")+".";
+    case "ownRating":return "Hai dato a questo album "+String(reason.value).replace(".",",")+" su 5.";
+    default:return "È nella lista Da ascoltare; non ho trovato un’affinità verificabile.";
+   }
+  };
+  for (const [index,{album,duration,reasons}] of result.items.entries()) {
+    const why=node("ul");
+    for(const reason of reasons)why.append(node("li",labelReason(reason)));
+    const parts=[node("p","Suggerimento "+(index+1)+" di "+result.items.length),node("p",album.artist+" — "+album.name),
+      node("p",duration?"Durata: "+durationText(duration):"Durata non disponibile."),why];
+    if(timeNotes)parts.push(node("p",timeNotes));
+    const actions=[["cancel","Chiudi"],["show","Mostra album"]];
+    if(index+1<result.items.length)actions.push(["next","Altro suggerimento"]);
+    const selected=await choice(title,parts,actions);
+    if(selected==="show"){revealCollectionAlbum(album.id);return;}
+    if(selected!=="next")return;
   }
 }));
 
