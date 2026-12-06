@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#15191e">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com https://resources.tidal.com https://static.qobuz.com; connect-src 'self' https://api.github.com https://api.spotify.com https://accounts.spotify.com https://openapi.tidal.com https://auth.tidal.com https://www.qobuz.com; frame-src https://embed.tidal.com; object-src 'none'; base-uri 'none'; form-action 'self'">
-  <title>Accord Album v6.6.1 · La mia raccolta</title>
+  <title>Accord Album v6.6.2 · La mia raccolta</title>
   <meta name="application-name" content="Accord Album"><meta name="apple-mobile-web-app-title" content="Accord Album">
   <link rel="apple-touch-icon" sizes="180x180" href="../assets/accord-180.png?brand=album-658-brand">
   <link rel="icon" href="../assets/accord-192.png?brand=album-658-brand">
@@ -19,7 +19,7 @@
   <header class="topbar">
     <div class="brand">
       <img src="../assets/accord-180.png?brand=album-658-brand" width="48" height="48" alt="" aria-hidden="true">
-      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.6.1</span></div>
+      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.6.2</span></div>
     </div>
     <div class="suite-header-actions"><span id="headerSyncState" class="sync-state">Sul dispositivo</span><a class="suite-companion" data-suite-companion href="https://music-wishlist-monitor.henryfelber.workers.dev/" aria-label="Apri Accord Scout"><svg class="command-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 7h13m-4-4 4 4-4 4M17 17H4m4-4-4 4 4 4"/></svg><span>Scout</span></a></div>
   </header>
@@ -32,6 +32,7 @@
       <button id="openCollectionTools" type="button" class="secondary suite-icon-control" aria-label="Strumenti" data-command-icon="controls"></button>
     </div>
     <div id="qolChips" class="qol-chips suite-active-filters" role="group" aria-label="Filtri attivi"></div>
+    <p id="collectionOperation" class="feedback" role="status"></p>
     <p id="feedback" role="status" aria-live="polite" class="feedback"></p>
 
     <div id="qolBulk" hidden class="qol-toolbar"><span id="qolSelected"></span><label>Stato<select id="qolBulkState"><option value="queued">Da ascoltare</option><option value="listening">In ascolto</option><option value="liked">Mi piace</option><option value="neutral">Neutro</option><option value="disliked">Non mi piace</option></select></label><button id="qolBulkPreview" type="button" class="secondary" aria-haspopup="dialog">Anteprima stato</button><button id="qolApply" type="button" aria-haspopup="dialog">Applica stato</button><label>Genere da aggiungere<input id="qolGenre" maxlength="80"></label><button id="qolGenreApply" type="button" class="secondary" aria-haspopup="dialog">Anteprima genere</button><button id="qolCD" type="button" class="secondary">Segna CD posseduti</button><button id="qolVinyl" type="button" class="secondary">Segna vinili posseduti</button><button id="qolClear" type="button" class="secondary">Annulla selezione</button></div>
@@ -88,6 +89,14 @@
         <button id="qolQueue" type="button" class="secondary">Coda per tempo disponibile</button>
         <button id="qolMulti" type="button" class="secondary" aria-pressed="false">Seleziona più album</button>
         <button id="openQuickReview" type="button" class="secondary">Revisione rapida</button>
+        <details class="filter-disclosure">
+          <summary>Ricerca automatica della durata</summary>
+          <p>Completa solo le durate mancanti degli album riconosciuti nei cataloghi. Le durate già salvate restano intatte.</p>
+          <button id="updateDurations" type="button" class="secondary">Cerca durate mancanti</button>
+          <button id="cancelDurations" type="button" class="secondary" hidden>Interrompi ricerca</button>
+          <p id="durationStatus" role="status" aria-live="polite"></p>
+          <div id="durationFailures" hidden aria-live="polite"></div>
+        </details>
         <details id="transferInbox" class="filter-disclosure"><summary>Da importare da Scout</summary></details>
       </div>
     </div>
@@ -191,11 +200,6 @@
     <details class="collection-tools suite-settings-advanced">
       <summary>Strumenti avanzati</summary><div>
       <button id="reviewMetadata" type="button" class="secondary">Rivedi anomalie dei metadati</button>
-      <button id="updateDurations" type="button" class="secondary">Completa durate mancanti</button>
-      <button id="cancelDurations" type="button" class="secondary" hidden>Interrompi durate</button>
-      <p id="durationStatus" role="status" aria-live="polite"></p>
-      <div id="durationFailures" hidden aria-live="polite"></div>
-      <p class="muted">Completa la durata degli album già riconosciuti nei cataloghi musicali. Le durate vengono condivise quando sincronizzi la raccolta.</p>
       <p class="muted">Controlla le copie trovate e conferma prima di unirle.</p>
       <button id="duplicates" type="button" class="secondary">Cerca duplicati</button>
     </div></details>
@@ -211,6 +215,6 @@
   <dialog id="choiceDialog" aria-label="Conferma operazione"></dialog>
   <dialog id="qolActionsDialog" class="suite-sheet suite-album-actions" aria-labelledby="qolActionsTitle"><div class="dialog-heading"><h2 id="qolActionsTitle">Gestisci album</h2><button type="button" id="qolActionsClose" aria-label="Chiudi" data-command-icon="close"></button></div><p id="actionFeedback" role="status" hidden></p><div id="qolActionsBody" class="suite-sheet-body"></div></dialog>
   <noscript>Attiva JavaScript per usare la raccolta. I dati locali non vengono modificati senza JavaScript.</noscript>
-  <script type="module" src="./collection-app.mjs?v=94"></script>
+  <script type="module" src="./collection-app.mjs?v=95"></script>
 </body>
 </html>

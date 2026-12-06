@@ -77,9 +77,27 @@ export function validPersonalCover(value){return typeof value==="string"&&value.
 export async function makePersonalCover(file){
  if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>10000000)throw Error("Scegli JPEG, PNG o WebP fino a 10 MB.");
  const url=URL.createObjectURL(file),image=new Image();
- try{await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=()=>reject(Error("Immagine non leggibile."));image.src=url});
- if(!image.naturalWidth||!image.naturalHeight||image.naturalWidth*image.naturalHeight>25000000)throw Error("Immagine troppo grande o non leggibile.");
- const canvas=document.createElement("canvas"),side=160;canvas.width=canvas.height=side;const ctx=canvas.getContext("2d");ctx.fillStyle="#15191e";ctx.fillRect(0,0,side,side);const scale=Math.min(side/image.width,side/image.height);ctx.drawImage(image,(side-image.width*scale)/2,(side-image.height*scale)/2,image.width*scale,image.height*scale);const data=canvas.toDataURL("image/jpeg",.7);if(!validPersonalCover(data))throw Error("Immagine troppo grande.");return data}finally{URL.revokeObjectURL(url)}
+ try{
+  await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=()=>reject(Error("Immagine non leggibile."));image.src=url});
+  const w=image.naturalWidth,h=image.naturalHeight,edge=Math.max(w,h);
+  if(!w||!h||w*h>25000000)throw Error("Immagine troppo grande o non leggibile.");
+  const canvas=document.createElement("canvas");
+  const ctx=canvas.getContext("2d");
+  if(!ctx)throw Error("Immagine non leggibile.");
+  // Prefer a Retina-sized image, without upscaling or changing the v1 storage limits.
+  for(const side of new Set([Math.min(edge,320),Math.min(edge,256),Math.min(edge,192),Math.min(edge,160)])){
+   canvas.width=canvas.height=side;
+   ctx.fillStyle="#15191e";ctx.fillRect(0,0,side,side);
+   ctx.imageSmoothingQuality="high";
+   const scale=side/edge,dw=w*scale,dh=h*scale;
+   ctx.drawImage(image,(side-dw)/2,(side-dh)/2,dw,dh);
+   for(const quality of [.86,.78,.70]){
+    const data=canvas.toDataURL("image/jpeg",quality);
+    if(validPersonalCover(data))return data;
+   }
+  }
+  throw Error("Immagine troppo grande.");
+ }finally{URL.revokeObjectURL(url)}
 }
 export function personalCards(rows,covers={}){
  return {format:"accord-personal-cards",version:1,exported_at:new Date().toISOString(),cards:rows.slice(0,1000).map(r=>({artist:r.artist,title:r.name,year:Number(r.album?.year)||null,genres:(r.genres||[]).filter(x=>typeof x==="string").slice(0,10),...(validPersonalCover(covers[scoutIdentity(r.artist,r.name)])?{cover:covers[scoutIdentity(r.artist,r.name)]}:{})}))};
