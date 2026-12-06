@@ -24,7 +24,7 @@ import { RECENT_CATALOG_SEARCHES, recentCatalogSearches, rememberCatalogSearch, 
 import { previewTimedListeningQueue, readTimedQueue, saveTimedQueue, editTimedQueue } from "./album-next-listen.mjs?v=6";
 import { describeAlbumSuggestions } from "./autopilot-listening-seed.mjs?v=1";
 import {sortRows,collectionStats,importIntent,scoutIdentity,scoutSnapshot,validPersonalCover,
-  PERSONAL_ART_KEY,readPersonalCovers,commitPersonalCover,previewPersonalCovers,coverEditionSearch,personalCards,readScoutPersonal} from "./album-qol-v2.mjs?v=5";
+  PERSONAL_ART_KEY,readPersonalCovers,commitPersonalCover,previewPersonalCovers,coverEditionSearch,personalCards,readScoutPersonal} from "./album-qol-v2.mjs?v=6";
 const rawAlbumStorage = window.localStorage;
 const localStorage = openAlbumRecoveryStorage(rawAlbumStorage);
 const albumRecoveryProfile = () => rawAlbumStorage.getItem(RECOVERY_KEY) !== null;
@@ -174,11 +174,14 @@ setTidalAlbumLinkResolver(localStorage, async (value) => {
   guard();
   return result.album.url;
 });
+// Keep presentation-only controls available while an exclusive operation owns the collection.
+const browseWhileWorking = "#collectionHome, #search, #openCollectionFilters, #openCollectionTools, #collectionFilters input, #collectionFilters select, #resetCollectionFilters, #collectionFilters [data-close], #collectionTools [data-close], #qolView, [data-collection-view], #qolSort, #qolReverse, #moreAlbums, #returnToFilters";
 function disable() {
   document.querySelectorAll("header button, #collectionDock button, #filters input, #filters button, #collectionFilters select, #collectionFilters input, #collectionTools button, #collectionTools select, #albumList button, #albumList select, #moreAlbums, #openQuickReview, #returnToFilters, #quickReviewDialog button, #quickReviewDialog select, #addDialog button:not([data-close]), #addDialog input, #addDialog select, #settingsDialog button:not(#cancelDurations), #settingsDialog input, #settingsDialog select")
-    .forEach((element) => { element.disabled = busy || !store; });
+    .forEach((element) => { element.disabled = !store || (busy && !element.matches(browseWhileWorking)); });
   physicalCollection?.setBusy(busy);
-  $("collection").setAttribute("aria-busy", String(busy));
+  const message = busy ? "Operazione in corso. Puoi continuare a consultare la raccolta." : "";
+  if ($("collectionOperation").textContent !== message) $("collectionOperation").textContent = message;
   $("cancelCatalogSearch").hidden = !catalogAbort;
   $("cancelCatalogSearch").disabled = !catalogAbort;
   $("cancelDurations").hidden = !durationAbort;
@@ -648,10 +651,17 @@ function editAlbumMetadata(id, trigger) {
   let primary = album.primary_genre || genres[0] || "";
   const genreSelect = node("select");
   const primarySelect = node("select");
+  const secondarySelect = node("select");
   const newGenre = node("input", "", { type: "text", maxlength: "80", autocomplete: "off" });
   const addGenre = node("button", "Aggiungi genere", { type: "button", class: "secondary" });
   const knownGenres = collectionGenres(openedStore.state.albums).map(([, label]) => label);
   const key = (label) => label.toLocaleLowerCase();
+  function refreshSecondaryGenres() {
+    const secondary = genres.filter((genre) => genre !== primary);
+    secondarySelect.replaceChildren(...(secondary.length ? secondary : [""])
+      .map((label) => node("option", label || "Nessun genere secondario", { value: label })));
+    secondarySelect.disabled = !secondary.length;
+  }
   function refreshGenres() {
     emptyGenres.hidden = Boolean(genres.length);
     genresList.replaceChildren(...genres.map((genre) => {
@@ -672,6 +682,7 @@ function editAlbumMetadata(id, trigger) {
       .map((label) => node("option", label || "Nessun genere", { value: label })));
     primarySelect.value = primary;
     primarySelect.disabled = !genres.length;
+    refreshSecondaryGenres();
   }
   function appendGenre(raw) {
     const genre = raw.trim().replace(/\s+/g, " ");
@@ -694,7 +705,17 @@ function editAlbumMetadata(id, trigger) {
     if (genreSelect.value) appendGenre(genreSelect.value);
     genreSelect.value = "";
   });
-  primarySelect.addEventListener("change", () => { primary = primarySelect.value; });
+  primarySelect.addEventListener("change", () => { primary = primarySelect.value; refreshSecondaryGenres(); });
+  secondarySelect.addEventListener("change", () => {
+    const first = genres.findIndex((genre) => genre !== primary);
+    const chosen = genres.indexOf(secondarySelect.value);
+    if (first < 0 || chosen <= first || genres[chosen] === primary) return;
+    // Keep the existing genre list and schema. Its first non-primary entry
+    // represents the second genre; other assigned genres retain their order.
+    const [selected] = genres.splice(chosen, 1);
+    genres.splice(first, 0, selected);
+    refreshGenres();
+  });
   addGenre.addEventListener("click", () => {
     if (appendGenre(newGenre.value)) newGenre.value = "";
     newGenre.focus({ preventScroll: true });
@@ -752,7 +773,7 @@ function editAlbumMetadata(id, trigger) {
   form.append(node("p", `${album.artist} · ${album.name}`),
     withLabel("Stato di ascolto", listeningState), withLabel("Voto", listeningRating), genresHeading, emptyGenres, genresList,
     withLabel("Aggiungi un genere esistente", genreSelect), withLabel("Nuovo genere", newGenre), addGenre,
-    withLabel("Genere principale", primarySelect), withLabel("Note", notes), withLabel("Tag (uno per riga)", tags),
+    withLabel("Genere principale", primarySelect), withLabel("Genere secondario", secondarySelect), withLabel("Note", notes), withLabel("Tag (uno per riga)", tags),
     withLabel("Collezioni (una per riga)", collections), feedback);
   refreshGenres();
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); void dismiss(false); });
@@ -1074,7 +1095,7 @@ function render() {
   const pending = store.pendingChanges();
   const confirmed = store.state.lastSync ? new Date(store.state.lastSync).toLocaleString("it") : "mai";
   $("lastSync").textContent = `Ultima sincronizzazione confermata: ${confirmed} · modifiche da condividere: ${pending}`;
-  suiteSyncState($("headerSyncState"),!navigator.onLine?"offline":sync?.uncertainWrite()?"error":pending?"pending":store.state.lastSync?"ready":"local");
+  if (!busy) suiteSyncState($("headerSyncState"),!navigator.onLine?"offline":sync?.uncertainWrite()?"error":pending?"pending":store.state.lastSync?"ready":"local");
   const verificationRequired = Boolean(sync?.uncertainWrite());
   $("sync").textContent = verificationRequired ? "Verifica" : "Sincron.";
   $("sync").setAttribute("aria-label", verificationRequired ? "Verifica su GitHub" : "Sincronizza");
@@ -1082,6 +1103,7 @@ function render() {
   $("sync").setAttribute("aria-describedby", "syncSummary");
   $("syncSummary").textContent = `Ultima conferma: ${confirmed} · ${pending} modifiche locali in attesa`
     + (verificationRequired ? " · verifica in sola lettura richiesta" : "");
+  if (busy) disable();
 }
 function renderResults() {
   comparedEditions.clear();
