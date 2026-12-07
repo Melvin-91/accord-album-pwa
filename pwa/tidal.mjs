@@ -416,7 +416,7 @@ export function createTidalAuth({ session, transport, crypto = globalThis.crypto
         redirect_uri: saved.redirect, code_verifier: saved.verifier, code }), saved.clientId, expectedRevision, expectedSharedRevision);
       return true;
     },
-    async access(clientId, { signal } = {}) {
+    async access(clientId, { signal, allowRefresh = true } = {}) {
       signal?.throwIfAborted();
       clientId = String(clientId).trim();
       const saved = savedSession();
@@ -424,6 +424,7 @@ export function createTidalAuth({ session, transport, crypto = globalThis.crypto
       if (saved.clientId.trim() !== clientId) throw new Error("Client ID cambiato: salva e ricollega TIDAL.");
       if (saved.expires > now() + 60_000) return saved.access_token;
       if (!saved.refresh_token) throw new Error("Sessione TIDAL scaduta: ricollega l’account.");
+      if (!allowRefresh) throw new Error("Sessione TIDAL da rinnovare nella normale app prima del collaudo.");
       if (!refreshing) {
         const expectedRevision = revision, expectedSharedRevision = sharedRevision();
         refreshing = transport.token({ grant_type: "refresh_token", client_id: clientId,
@@ -472,11 +473,30 @@ export function tidalAlbumRecords(documents) {
   }).filter(Boolean);
 }
 
-export function tidalAlbumArtwork(documents) {
+export function tidalAlbumArtwork(documents, { preview = false } = {}) {
   const resources = tidalResources(documents), artwork = new Map(), index = new Map(
     resources.map((resource) => [`${resource.type}:${resource.id}`, resource]));
   for (const album of resources.filter((resource) => resource.type === "albums")) {
     const data = album.relationships?.coverArt?.data;
+    if (preview) {
+      // Only a declared preview variant of this exact album, never invent a
+      // larger path. The browser will label the measured, not declared, size.
+      const variants = (Array.isArray(data) ? data : data ? [data] : [])
+        .filter(ref=>ref?.type === "artworks").flatMap(ref=>{
+          const files=index.get(`artworks:${ref.id}`)?.attributes?.files;
+          return Array.isArray(files) ? files.slice(0,20) : [];
+        }).flatMap(file=>{
+          const {width,height}=file?.meta??{};
+          if (![width,height].every(x=>Number.isSafeInteger(x)&&x>=400&&x<=2000)) return [];
+          let url;
+          try { url=new URL(file.href); } catch { return []; }
+          return url.origin==="https://resources.tidal.com" && !url.username && !url.password &&
+            !url.search && !url.hash && url.pathname.startsWith("/images/")
+            ? [{url:url.href,side:Math.min(width,height)}] : [];
+        }).sort((a,b)=>b.side-a.side);
+      if (variants.length) artwork.set(`tidal:${album.id}`, variants[0].url);
+      continue;
+    }
     for (const ref of Array.isArray(data) ? data : data ? [data] : []) {
       const files = index.get(`${ref.type}:${ref.id}`)?.attributes?.files || [];
       for (const file of [...files].sort((a, b) => Math.abs((a.meta?.width || 320) - 320) - Math.abs((b.meta?.width || 320) - 320))) {

@@ -132,7 +132,7 @@ function report(message, error = false, state = error ? "error" : "info") {
   }
 }
 async function services() {
-  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=22")
+  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=23")
     .then(({ createCollectionServices }) => createCollectionServices({
       storage: localStorage, session: sessionStorage, pageUrl: location.href }));
   return servicesPromise;
@@ -651,17 +651,10 @@ function editAlbumMetadata(id, trigger) {
   let primary = album.primary_genre || genres[0] || "";
   const genreSelect = node("select");
   const primarySelect = node("select");
-  const secondarySelect = node("select");
   const newGenre = node("input", "", { type: "text", maxlength: "80", autocomplete: "off" });
   const addGenre = node("button", "Aggiungi genere", { type: "button", class: "secondary" });
   const knownGenres = collectionGenres(openedStore.state.albums).map(([, label]) => label);
   const key = (label) => label.toLocaleLowerCase();
-  function refreshSecondaryGenres() {
-    const secondary = genres.filter((genre) => genre !== primary);
-    secondarySelect.replaceChildren(...(secondary.length ? secondary : [""])
-      .map((label) => node("option", label || "Nessun genere secondario", { value: label })));
-    secondarySelect.disabled = !secondary.length;
-  }
   function refreshGenres() {
     emptyGenres.hidden = Boolean(genres.length);
     genresList.replaceChildren(...genres.map((genre) => {
@@ -682,7 +675,6 @@ function editAlbumMetadata(id, trigger) {
       .map((label) => node("option", label || "Nessun genere", { value: label })));
     primarySelect.value = primary;
     primarySelect.disabled = !genres.length;
-    refreshSecondaryGenres();
   }
   function appendGenre(raw) {
     const genre = raw.trim().replace(/\s+/g, " ");
@@ -705,17 +697,7 @@ function editAlbumMetadata(id, trigger) {
     if (genreSelect.value) appendGenre(genreSelect.value);
     genreSelect.value = "";
   });
-  primarySelect.addEventListener("change", () => { primary = primarySelect.value; refreshSecondaryGenres(); });
-  secondarySelect.addEventListener("change", () => {
-    const first = genres.findIndex((genre) => genre !== primary);
-    const chosen = genres.indexOf(secondarySelect.value);
-    if (first < 0 || chosen <= first || genres[chosen] === primary) return;
-    // Keep the existing genre list and schema. Its first non-primary entry
-    // represents the second genre; other assigned genres retain their order.
-    const [selected] = genres.splice(chosen, 1);
-    genres.splice(first, 0, selected);
-    refreshGenres();
-  });
+  primarySelect.addEventListener("change", () => { primary = primarySelect.value; });
   addGenre.addEventListener("click", () => {
     if (appendGenre(newGenre.value)) newGenre.value = "";
     newGenre.focus({ preventScroll: true });
@@ -773,7 +755,7 @@ function editAlbumMetadata(id, trigger) {
   form.append(node("p", `${album.artist} · ${album.name}`),
     withLabel("Stato di ascolto", listeningState), withLabel("Voto", listeningRating), genresHeading, emptyGenres, genresList,
     withLabel("Aggiungi un genere esistente", genreSelect), withLabel("Nuovo genere", newGenre), addGenre,
-    withLabel("Genere principale", primarySelect), withLabel("Genere secondario", secondarySelect), withLabel("Note", notes), withLabel("Tag (uno per riga)", tags),
+    withLabel("Genere principale", primarySelect), withLabel("Note", notes), withLabel("Tag (uno per riga)", tags),
     withLabel("Collezioni (una per riga)", collections), feedback);
   refreshGenres();
   dialog.addEventListener("cancel", (event) => { event.preventDefault(); void dismiss(false); });
@@ -1477,6 +1459,53 @@ dockObserver.observe($("collectionDock"));
 function clearCollectionFilters(){for(const id of ["statusFilter","genreFilter","formatFilter","metadataFilter","durationFilter"])$(id).value="";$("favoritesFilter").checked=false;revealedAlbum=null;revealOrigin=null;visibleLimit=40;closeAlbumOptions();render()}
 $("openCollectionFilters").addEventListener("click",()=>$("collectionFilters").showModal());
 $("openCollectionTools").addEventListener("click",()=>$("collectionTools").showModal());
+function mountDiscoveryCoverCheck() {
+  const host=$("collectionTools")?.querySelector(".suite-tool-list");
+  if (albumRecoveryProfile() || !host || host.querySelector("[data-tidal-discovery-check]")) return false;
+  const panel=node("section","",{"data-tidal-discovery-check":""});
+  const runCheck=node("button","Verifica copertina Discovery",{type:"button",class:"secondary"});
+  const result=node("p","",{role:"status"});
+  panel.append(runCheck,result);
+  host.append(panel);
+  const close=()=>controller?.abort();
+  let controller=null;
+  $("collectionTools").addEventListener("close",close);
+  runCheck.addEventListener("click",async()=>{
+    if (controller || albumRecoveryProfile()) return;
+    controller=new AbortController();
+    const local=controller,signal=AbortSignal.any([local.signal,AbortSignal.timeout(20000)]);
+    runCheck.disabled=true;
+    result.textContent="Controllo in corso…";
+    try {
+      const client=await services();
+      if (client.provider!=="tidal") {
+        result.textContent="Per il collaudo usa TIDAL come servizio di Album.";return;
+      }
+      const url=await client.readDiscoveryCoverForPrivateCheck({signal});
+      signal.throwIfAborted();
+      if (!url) { result.textContent="TIDAL non ha fornito una variante più grande da provare.";return; }
+      // Only a transient browser decode. No rendering, cache write, or data export.
+      const probe=new Image();probe.referrerPolicy="no-referrer";
+      const stop=()=>probe.removeAttribute("src");
+      signal.addEventListener("abort",stop,{once:true});
+      try{
+        probe.src=url;await probe.decode();signal.throwIfAborted();
+        const {naturalWidth:w,naturalHeight:h}=probe;
+        if(!w||!h||w>2000||h>2000) throw Error("Dimensioni non valide.");
+        result.textContent=`Discovery · ${w} × ${h} px · ${Math.min(w,h)>=1000 ? "Alta risoluzione" : "Risoluzione standard"}`;
+      }finally{signal.removeEventListener("abort",stop);stop();}
+    }catch(error){
+      if (!local.signal.aborted) result.textContent=/sessione|accesso|client id/i.test(error?.message)
+        ? "Sessione TIDAL non utilizzabile in questo browser." : "Collaudo non riuscito. Nessuna modifica.";
+    }finally{
+      if(local.signal.aborted) result.textContent="";
+      controller=null;
+    }
+  });
+  return true;
+}
+mountDiscoveryCoverCheck();
+
 $("resetCollectionFilters").addEventListener("click",clearCollectionFilters);
 for(const btn of document.querySelectorAll("[data-collection-view]"))btn.addEventListener("click",()=>{$("qolView").value=btn.dataset.collectionView;$("qolView").dispatchEvent(new Event("change"));});
 for(const id of ["qolStats","qolPick","qolQueue","qolMulti","openQuickReview"])$(id).addEventListener("click",()=>{if($("collectionTools").open)$("collectionTools").close()},true);
