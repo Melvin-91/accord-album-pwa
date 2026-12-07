@@ -1343,6 +1343,27 @@ test("TIDAL collection search resolves the official search identifier and return
   assert.equal(f.calls[2].url.searchParams.get("include"), "albums.artists,albums.coverArt");
   assert.equal(f.calls[2].url.searchParams.get("countryCode"), "IT");
 });
+test("private Discovery check uses one exact read and never refreshes or writes", async () => {
+  const high = "https://resources.tidal.com/images/sample/1280x1280.jpg";
+  const f = tidalSearchFixture(({url},doc)=>{
+    assert.equal(url.pathname,"/v2/albums/1550545");
+    assert.equal(url.searchParams.get("include"),"artists,coverArt");
+    assert.equal(url.searchParams.get("countryCode"),"IT");
+    return reply({data:{...doc.data[0],id:"1550545"},included:doc.included.map(row=>row.type==="artworks"
+      ? {...row,attributes:{files:[{href:high,meta:{width:1280,height:1280}}]}} : row)});
+  });
+  assert.equal(await f.services.readDiscoveryCoverForPrivateCheck(),high);
+  assert.equal(f.calls.length,1); assert.equal(f.calls[0].options.method,"GET");
+  const expired=tidalSearchFixture();
+  const key="accord-tidal-token-v1", orig=JSON.parse(expired.disk.getItem(key));
+  expired.disk.setItem(key,JSON.stringify({...orig,expires:Date.now()-1,refresh_token:"fixture"}));
+  await assert.rejects(expired.services.readDiscoveryCoverForPrivateCheck(),/da rinnovare/);
+  assert.equal(expired.calls.length,0);
+  const mismatch=tidalSearchFixture();
+  await assert.rejects(mismatch.services.readDiscoveryCoverForPrivateCheck(),/edizione diversa/);
+  assert.equal(mismatch.calls.length,1);
+});
+
 test("catalog completeness is exposed for association checks without changing the existing search result shape", async () => {
   const complete = tidalSearchFixture();
   assert.ok(Array.isArray(await complete.services.search("Search Album")));

@@ -1,6 +1,6 @@
 import { createSpotifyJsonReader, createSpotifyTransport, spotifyAlbumSearchRecords, spotifyRedirectUriForPage } from "./core.mjs?v=54";
 import { createMusicServiceGate, createTidalAuth, createTidalTransport, tidalAlbumRecords, tidalAlbumArtwork,
-  tidalAlbumId, tidalResources } from "./tidal.mjs?v=18";
+  tidalAlbumId, tidalResources } from "./tidal.mjs?v=19";
 import { createQobuzClient, qobuzAlbumId, qobuzCredentials, qobuzCoverUrl } from "./qobuz.mjs?v=12";
 import { abortable } from "./service-requests.mjs?v=4";
 import { catalogTarget, readAlbumDuration } from "./music-completion.mjs?v=7";
@@ -242,6 +242,32 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
       storeSpotify(await spotifyToken({ grant_type: "authorization_code", code: callback.searchParams.get("code"),
         client_id: clientId, code_verifier: verifier, redirect_uri: redirect }), clientId, revision);
       return true;
+    },
+    // One fixed public edition, using only the already active TIDAL session.
+    async readDiscoveryCoverForPrivateCheck({ signal } = {}) {
+      const clientId = (storage.getItem(TIDAL_CLIENT) || "").trim() || tidalAuth.clientId();
+      const epoch = gate.epoch, revision = accountRevision();
+      const guard = () => {
+        signal?.throwIfAborted();
+        gate.assert("tidal", epoch);
+        const currentId = (storage.getItem(TIDAL_CLIENT) || "").trim() || tidalAuth.clientId();
+        if (revision !== accountRevision() || clientId !== currentId)
+          throw new Error("Account cambiato: prova scartata.");
+      };
+      guard();
+      const token = await tidalAuth.access(clientId, { signal, allowRefresh:false });
+      guard();
+      let attempted = false;
+      const params = new URLSearchParams({countryCode:"IT",include:"artists,coverArt"});
+      const doc = await tidal.request(`albums/1550545?${params}`, token, { signal, beforeRead:()=>{
+        guard();
+        if (attempted) throw new Error("Il collaudo consente una sola lettura.");
+        attempted = true;
+      } });
+      guard();
+      if (doc.data?.type !== "albums" || doc.data?.id !== "1550545")
+        throw new Error("TIDAL ha restituito un’edizione diversa.");
+      return tidalAlbumArtwork([doc], {preview:true}).get("tidal:1550545") || null;
     },
     async resolveTidalAlbum(value) {
       const epoch = gate.epoch, revision = accountRevision(), clientId = tidalClientId();
