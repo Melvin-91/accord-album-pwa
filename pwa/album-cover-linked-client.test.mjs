@@ -1,0 +1,144 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createCollectionServices} from "./collection-services.mjs";
+const sid="ABCD000012345678901234";
+const storage=(entries={})=>{const m=new Map(Object.entries(entries));return {
+  getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v),removeItem:k=>m.delete(k)};};
+const setup=(selected,route)=>{const calls=[];const disk=storage({
+  "accord-music-service-v1":selected,"accord-spotify-client-id":"test-client",
+  "accord-spotify-token-client-id":"test-client","accord-spotify-access-token":"test-access",
+  "accord-spotify-token-expires":String(Date.now()+3600_000),
+  "accord-tidal-client-id-v1":"tidal-client","accord-tidal-token-v1":JSON.stringify({
+    clientId:"tidal-client",access_token:"test-access",expires:Date.now()+3600_000}),
+  "accord-qobuz-session-v1":JSON.stringify({appId:"test-app",token:"test-session"}),
+});const service=createCollectionServices({storage:disk,session:storage(),pageUrl:"https://example.test/pwa/",fetch:async(url,options)=>{
+  const u=new URL(url); calls.push(u);const body=await route(u,options,disk);
+  return new Response(JSON.stringify(body),{headers:{"content-type":"application/json"}});
+}});return {service,calls,disk};};
+test("linked Spotify exact album chooses the larger declared variant, keeps other provider selected",async()=>{
+  const {service,calls}=setup("tidal",u=>{
+    assert.equal(u.pathname,"/v1/albums/"+sid);
+    return {id:sid,images:[{width:300,height:300,url:"https://i.scdn.co/image/small"},
+      {width:640,height:640,url:"https://i.scdn.co/image/big"}]};
+  });
+  assert.deepEqual(await service.linkedCatalogCover({provider:"spotify",id:sid}),{id:sid,image:"https://i.scdn.co/image/big"});
+  assert.equal(service.provider,"tidal");assert.equal(calls.length,1);
+});
+test("linked TIDAL uses exact ID and declared image, not catalog search",async()=>{
+  const {service,calls}=setup("spotify",u=>{
+    if(u.pathname==="/v2/users/me")return {data:{attributes:{country:"IT"}}};
+    assert.equal(u.pathname,"/v2/albums");assert.equal(u.searchParams.get("filter[id]"),"81");
+    assert.equal(u.searchParams.get("include"),"artists,coverArt");
+    return {data:[{type:"albums",id:"81",relationships:{coverArt:{data:{type:"artworks",id:"cover"}}}}],
+      included:[{type:"artworks",id:"cover",attributes:{files:[{href:"https://resources.tidal.com/images/test/640x640.jpg",meta:{width:640,height:640}}]}}]};
+  });
+  assert.deepEqual(await service.linkedCatalogCover({provider:"tidal",id:"tidal:81"}),{id:"tidal:81",image:"https://resources.tidal.com/images/test/640x640.jpg"});
+  assert.equal(service.provider,"spotify");assert.equal(calls.length,2);
+});
+test("linked Qobuz reuses single-album reader and largest existing variant",async()=>{
+  const {service,calls}=setup("spotify",u=>{
+    assert.match(u.pathname,/\/album\/get$/);assert.equal(u.searchParams.get("album_id"),"123");
+    return {id:"123",title:"Test Album",artist:{name:"Artist"},image:{large:"https://static.qobuz.com/images/test.jpg"}};
+  });
+  assert.deepEqual(await service.linkedCatalogCover({provider:"qobuz",id:"qobuz:123"}),{id:"qobuz:123",image:"https://static.qobuz.com/images/test.jpg"});
+  assert.equal(service.provider,"spotify");assert.equal(calls.length,1);
+});
+test("wrong exact album discarded and mismatched provider format never queried",async()=>{
+  const {service,calls}=setup("tidal",()=>({id:"Z".repeat(22),images:[]}));
+  assert.equal(await service.linkedCatalogCover({provider:"spotify",id:sid}),null);
+  assert.equal(await service.linkedCatalogCover({provider:"qobuz",id:sid}),null);
+  assert.equal(calls.length,1);
+});
+test("concurrent account revision discards results",async()=>{
+  const {service}=setup("tidal",(_u,_o,disk)=>{
+    disk.setItem("accord-music-auth-revision-v1","changed");return {id:sid,images:[]};
+  });
+  await assert.rejects(service.linkedCatalogCover({provider:"spotify",id:sid}),/Account cambiato/);
+});
+
+test("Spotify 429 after a saved cover honors cooldown and resumes without another read for completed IDs",async()=>{
+  const {createLinkedCoverBatch}=await import("./album-cover-linked-queue.mjs");
+  const sid2="ZXCV000012345678901234";
+  const urls=[], refs=new Map();
+  let tick=1000, attempt2=0;
+  const disk=storage({
+    "accord-music-service-v1":"spotify","accord-spotify-client-id":"test-client",
+    "accord-spotify-token-client-id":"test-client","accord-spotify-access-token":"test-access",
+    "accord-spotify-token-expires":String(Date.now()+3600_000),
+  });
+  const reply=(value,status=200,headers={})=>new Response(JSON.stringify(value),{status,headers:{"content-type":"application/json",...headers}});
+  const service=createCollectionServices({
+    storage:disk,session:storage(),pageUrl:"https://example.test/pwa/",
+    spotifyTiming:{now:()=>tick,wait:ms=>{tick+=ms;}},
+    fetch:async(url)=>{
+      const id=new URL(url).pathname.split("/").at(-1); urls.push(id);
+      if(id===sid2&&attempt2++===0)return reply({error:{message:"rate-limited"}},429,{"Retry-After":"60"});
+      return reply({id,images:[{width:640,height:640,url:"https://i.scdn.co/image/"+id}]});
+    },
+  });
+  const rows=[sid,sid2].map(id=>({id,link:"https://open.spotify.com/album/"+id,revision:"1",cover:{kind:"catalog",width:160,height:160}}));
+  const batch=createLinkedCoverBatch({
+    cache:{
+      readCatalogReference:async id=>refs.get(id)??null,
+      updateLinkedReference:async(id,url,expected,current)=>{
+        assert.equal(refs.get(id)??null,expected);
+        if(!current())return false;
+        refs.set(id,url);return true;
+      },
+    },
+    read:service.linkedCatalogCover,
+    measure:async()=>({width:640,height:640}),current:id=>rows.find(r=>r.id===id),
+    pausedUntil:()=>Number(disk.getItem("accord-spotify-rate-limit-until-v1")),now:()=>tick,
+  });
+  const opts={signal:new AbortController().signal};
+  const first=await batch.run(rows,opts);
+  assert.deepEqual(first,{status:"paused",until:64_000,written:1});
+  assert.deepEqual(urls,[sid,sid2]);assert.equal(refs.size,1);
+  assert.deepEqual(await batch.run(rows,opts),{status:"paused",until:64_000,written:0});assert.equal(urls.length,2);
+  tick=64_000;
+  assert.deepEqual(await batch.run(rows,opts),{status:"complete",written:1});
+  assert.deepEqual(urls,[sid,sid2,sid2]);assert.equal(refs.size,2);
+});
+test("unavailable Spotify leaves two other exact providers able to complete",async()=>{
+  const {createLinkedCoverBatch}=await import("./album-cover-linked-queue.mjs");
+  const rows=[
+    {id:sid,link:"https://open.spotify.com/album/"+sid,revision:"1"},
+    {id:"tidal:8",link:"https://tidal.com/browse/album/8",revision:"1"},
+    {id:"qobuz:123",link:"https://play.qobuz.com/album/123",revision:"1"}
+  ];
+  const accepted=[];
+  const batch=createLinkedCoverBatch({
+    cache:{readCatalogReference:async()=>null,updateLinkedReference:async(id,url,_expect,current)=>{
+      assert(current());accepted.push({id,url});return true;
+    }},
+    read:async edition=>{
+      if(edition.provider==="spotify")throw Error("Account unavailable");
+      return {id:edition.id,image:edition.provider==="tidal"?"https://resources.tidal.com/images/test/640x640.jpg":"https://static.qobuz.com/images/test.jpg"};
+    },
+    measure:async()=>({width:640,height:640}),current:id=>rows.find(r=>r.id===id),pausedUntil:()=>null,
+  });
+  assert.deepEqual(await batch.run(rows,{signal:new AbortController().signal}),{status:"partial",written:2});
+  assert.deepEqual(accepted.map(x=>x.id),["tidal:8","qobuz:123"]);
+});
+test("read-only TIDAL check refuses expired token and other album IDs before any request",async()=>{
+  const {service,calls,disk}=setup("spotify",()=>{throw Error("network not expected");});
+  assert.equal(await service.linkedCatalogCover({provider:"tidal",id:"tidal:8"},{checkOnly:true}),null);
+  disk.setItem("accord-tidal-token-v1",JSON.stringify({
+    clientId:"tidal-client",access_token:"test-access",refresh_token:"test-refresh",expires:1
+  }));
+  await assert.rejects(service.linkedCatalogCover({provider:"tidal",id:"tidal:1550545"},{checkOnly:true}),/da rinnovare/);
+  assert.equal(calls.length,0);
+});
+test("read-only TIDAL check does not repeat the GET after a transient server error",async()=>{
+ const {service,calls}=setup("spotify",()=>new Response("{}",{status:503}));
+ // Inject an actual 503 separately; the setup helper otherwise wraps JSON.
+ const disk=storage({"accord-music-service-v1":"spotify","accord-tidal-client-id-v1":"tidal-client",
+ "accord-tidal-token-v1":JSON.stringify({clientId:"tidal-client",access_token:"test",expires:Date.now()+3600_000})});
+ let liveAttempts=0;
+ const readOnly=createCollectionServices({storage:disk,session:storage(),pageUrl:"https://example.test/pwa/",fetch:async(url,options)=>{
+   liveAttempts++;assert.match(url,/\/users\/me$/);assert.equal(options.method,"GET");
+   return new Response("{}",{status:503});
+ }});
+ await assert.rejects(readOnly.linkedCatalogCover({provider:"tidal",id:"tidal:1550545"},{checkOnly:true}));
+ assert.equal(liveAttempts,1);assert.equal(calls.length,0);assert.equal(service.provider,"spotify");
+});

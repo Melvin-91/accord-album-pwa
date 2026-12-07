@@ -243,6 +243,74 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
         client_id: clientId, code_verifier: verifier, redirect_uri: redirect }), clientId, revision);
       return true;
     },
+    async linkedCatalogCover(edition, { signal: externalSignal, checkOnly = false } = {}) {
+      const expected = {
+        spotify: /^[A-Za-z0-9]{22}$/, tidal: /^tidal:[1-9][0-9]{0,31}$/,
+        qobuz: /^qobuz:[A-Za-z0-9]{1,120}$/,
+      };
+      const {provider, id} = edition ?? {};
+      if (!Object.hasOwn(expected, provider) || typeof id !== "string" || !expected[provider].test(id)) return null;
+      if(checkOnly&&(provider!=="tidal"||id!=="tidal:1550545")) return null;
+      const selected = gate.service, epoch = gate.epoch, revision = accountRevision();
+      const timeout = AbortSignal.timeout(45_000);
+      const signal = externalSignal ? AbortSignal.any([externalSignal, timeout]) : timeout;
+      const guard = () => {
+        signal.throwIfAborted();
+        gate.assert(selected, epoch);
+        if (revision !== accountRevision()) throw Error("Account cambiato: copertina scartata.");
+      };
+      guard();
+      let image;
+      if (provider === "spotify") {
+        const token = await spotifyAccess(signal);
+        guard();
+        const entry = await spotifyRead("albums/" + id, token, signal);
+        guard();
+        if (entry?.id !== id) return null;
+        const variants = (Array.isArray(entry.images) ? entry.images : []).slice(0,20)
+          .filter(x => spotifyCoverUrl(x?.url) && [x.width,x.height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 2000))
+          .sort((a,b) => Math.min(b.width,b.height)-Math.min(a.width,a.height));
+        image = spotifyCoverUrl(variants[0]?.url);
+      } else if (provider === "qobuz") {
+        const row = await qobuz(signal, () => gate.service === selected).album(id.slice(6));
+        guard();
+        if (row?.album?.id !== id) return null;
+        image = qobuzCoverUrl(row.coverUrl);
+      } else {
+        let sent=0;
+        const testFetch=(url,options)=>{
+          guard();
+          if(options?.method!=="GET"||sent>=2)throw Error("Non ripetere il collaudo.");
+          const target=new URL(url);
+          const expectedPath=sent===0?"/v2/users/me":"/v2/albums";
+          if(target.origin!=="https://openapi.tidal.com"||target.pathname!==expectedPath||
+            (sent===1&&target.searchParams.get("filter[id]")!==id.slice(6))) throw Error("Richiesta non prevista.");
+          sent++;
+          return request(url,options);
+        };
+        const transport = provider === selected && !checkOnly ? tidal : createTidalTransport({
+          storage, fetch: checkOnly?testFetch:request, lock, revision: accountRevision,
+          active: () => !signal.aborted && gate.service === selected && gate.epoch === epoch,
+        });
+        const configured = checkOnly
+          ? (storage.getItem(TIDAL_CLIENT)?.trim() || tidalAuth.clientId()) : tidalClientId();
+        const token = await tidalAuth.access(configured, { signal, allowRefresh:!checkOnly });
+        guard();
+        const profile = await transport.request("users/me", token, { signal });
+        guard();
+        const countryCode = profile.data?.attributes?.country;
+        if (!/^[A-Z]{2}$/.test(countryCode || "")) return null;
+        const nativeId=id.slice(6);
+        const params = new URLSearchParams({"filter[id]":nativeId,countryCode,include:"artists,coverArt"});
+        const result = await transport.request("albums?"+params,token,{signal,beforeRead:guard});
+        guard();
+        const rows = Array.isArray(result?.data) ? result.data : result?.data ? [result.data] : [];
+        if (rows.length!==1 || rows[0]?.type!=="albums" || rows[0].id!==nativeId) return null;
+        image = tidalCoverUrl(tidalAlbumArtwork([result],{preview:true}).get(id));
+      }
+      guard();
+      return image ? {id,image} : null;
+    },
     async searchTidalCoverAlternatives({artist,title}, {signal} = {}) {
       const who=catalogNameKey(artist), what=catalogNameKey(title);
       if (!who || !what || who.length+what.length>200) throw new Error("Titolo o artista non validi.");

@@ -498,7 +498,29 @@ export function createCollectionStore(storage) {
   };
 }
 
-export function createCollectionCoverCache(indexedDB) {
+export function catalogCoverOrigin(url, sourceId) {
+  if (typeof url !== "string" || typeof sourceId !== "string") return null;
+  let parsed;
+  try { parsed = new URL(url); } catch { return null; }
+  if (parsed.protocol !== "https:" || parsed.port || parsed.username || parsed.password) return null;
+  const host=parsed.hostname;
+  if ((host.endsWith(".scdn.co") || host.endsWith(".spotifycdn.com")) && /^[A-Za-z0-9]{1,32}$/.test(sourceId)) {
+    return {image:parsed.href,provider:"spotify",edition:"https://open.spotify.com/album/"+sourceId};
+  }
+  if (host==="resources.tidal.com" && /^tidal:[1-9][0-9]{0,31}$/.test(sourceId)) {
+    return {image:parsed.href,provider:"tidal",edition:"https://tidal.com/browse/album/"+sourceId.slice(6)};
+  }
+  if (host==="static.qobuz.com" && /^qobuz:[A-Za-z0-9]{1,120}$/.test(sourceId)) {
+    return {image:parsed.href,provider:"qobuz",edition:"https://open.qobuz.com/album/"+sourceId.slice(6)};
+  }
+  return null;
+}
+
+const LINKED_REFERENCE_TTL_MS=24*60*60*1000;
+const usableCoverReference=(row,now)=>row?.linkedUntil==null||
+  (Number.isSafeInteger(row.linkedUntil)&&row.linkedUntil>now);
+
+export function createCollectionCoverCache(indexedDB,{now=()=>Date.now()}={}) {
   let opening;
   async function database() {
     if (!opening) opening = new Promise((resolve, reject) => {
@@ -549,16 +571,53 @@ export function createCollectionCoverCache(indexedDB) {
       const db = await database();
       return new Promise((resolve, reject) => {
         const request = db.transaction("covers").objectStore("covers").get(id);
-        request.onsuccess = () => resolve(typeof request.result?.url === "string" ? request.result.url : null);
+        request.onsuccess = () => resolve(typeof request.result?.url === "string" && usableCoverReference(request.result,now()) ? request.result.url : null);
         request.onerror = () => reject(new Error("Indirizzo copertina non leggibile."));
       });
     },
-    async putUrl(id, url) {
+    async getCatalogSource(id) {
+      const db = await database();
+      return new Promise((resolve,reject) => {
+        const request=db.transaction("covers").objectStore("covers").get(id);
+        request.onsuccess=()=>resolve(usableCoverReference(request.result,now())?catalogCoverOrigin(request.result?.url,request.result?.sourceId):null);
+        request.onerror=()=>reject(new Error("Fonte copertina non leggibile."));
+      });
+    },
+    async readCatalogReference(id) {
+      const db = await database();
+      return new Promise((resolve,reject) => {
+        const request=db.transaction("covers").objectStore("covers").get(id);
+        request.onsuccess=()=>resolve({
+          url:request.result?.url??null,sourceId:request.result?.sourceId??null,
+        });
+        request.onerror=()=>reject(Error("Indirizzo copertina non leggibile."));
+      });
+    },
+    async updateLinkedReference(id, url, expected, isCurrent) {
+      if (!catalogCoverOrigin(url,id)||!expected||typeof isCurrent!=="function") return false;
+      const db=await database();
+      return new Promise((resolve,reject) => {
+        const transaction=db.transaction("covers","readwrite"), objectStore=transaction.objectStore("covers");
+        const request=objectStore.get(id);
+        let changed=false, failure;
+        request.onsuccess=()=>{
+          try {
+            const row=request.result;
+            if ((row?.url??null)!==expected.url || (row?.sourceId??null)!==expected.sourceId || !isCurrent()) return;
+            objectStore.put({...row,id,url,sourceId:id,linkedUntil:now()+LINKED_REFERENCE_TTL_MS});
+            changed=true;
+          } catch(error){failure=error;transaction.abort();}
+        };
+        transaction.oncomplete=()=>resolve(changed);
+        transaction.onabort=transaction.onerror=()=>reject(failure??Error("Indirizzo copertina non salvato."));
+      });
+    },
+    async putUrl(id, url, sourceId = null) {
       const db = await database();
       return new Promise((resolve, reject) => {
         const transaction = db.transaction("covers", "readwrite"), objectStore = transaction.objectStore("covers");
         const request = objectStore.get(id);
-        request.onsuccess = () => objectStore.put({ ...(request.result || { id }), url });
+        request.onsuccess = () => objectStore.put({ ...(request.result || { id }), url, linkedUntil:null, sourceId:catalogCoverOrigin(url,sourceId) ? sourceId : null });
         transaction.oncomplete = () => resolve();
         transaction.onabort = transaction.onerror = () => reject(new Error("Indirizzo copertina non salvato."));
       });

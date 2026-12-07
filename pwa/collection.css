@@ -271,3 +271,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflo
   margin-block: 0.6rem;
 }
 .tidal-cover-attribution img { display: block; max-width: 100%; height: auto; }
+
+
+/* Source artwork is displayed without cropping or a logo over the image. */
+.artwork img[data-linked-cover] { object-fit: contain; border-radius: 4px; }
+.linked-cover-source { display: inline-flex; align-items: center; justify-self: start;
+  min-height: 28px; margin-block: 4px; padding: 2px 6px; border-radius: 4px;
+  color: #fff; background: #171717; text-decoration: none; }
+.linked-cover-source img { display: block; height: auto; }
