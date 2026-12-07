@@ -13,6 +13,7 @@ const setup=(selected,route)=>{const calls=[];const disk=storage({
   "accord-qobuz-session-v1":JSON.stringify({appId:"test-app",token:"test-session"}),
 });const service=createCollectionServices({storage:disk,session:storage(),pageUrl:"https://example.test/pwa/",fetch:async(url,options)=>{
   const u=new URL(url); calls.push(u);const body=await route(u,options,disk);
+  if(body instanceof Response)return body;
   return new Response(JSON.stringify(body),{headers:{"content-type":"application/json"}});
 }});return {service,calls,disk};};
 test("linked Spotify exact album chooses the larger declared variant, keeps other provider selected",async()=>{
@@ -92,9 +93,9 @@ test("Spotify 429 after a saved cover honors cooldown and resumes without anothe
   });
   const opts={signal:new AbortController().signal};
   const first=await batch.run(rows,opts);
-  assert.deepEqual(first,{status:"paused",until:64_000,written:1});
+  assert.deepEqual(first,{status:"paused",until:64_000,written:1,deferred:["Spotify"]});
   assert.deepEqual(urls,[sid,sid2]);assert.equal(refs.size,1);
-  assert.deepEqual(await batch.run(rows,opts),{status:"paused",until:64_000,written:0});assert.equal(urls.length,2);
+  assert.deepEqual(await batch.run(rows,opts),{status:"paused",until:64_000,written:0,deferred:["Spotify"]});assert.equal(urls.length,2);
   tick=64_000;
   assert.deepEqual(await batch.run(rows,opts),{status:"complete",written:1});
   assert.deepEqual(urls,[sid,sid2,sid2]);assert.equal(refs.size,2);
@@ -117,7 +118,7 @@ test("unavailable Spotify leaves two other exact providers able to complete",asy
     },
     measure:async()=>({width:640,height:640}),current:id=>rows.find(r=>r.id===id),pausedUntil:()=>null,
   });
-  assert.deepEqual(await batch.run(rows,{signal:new AbortController().signal}),{status:"partial",written:2});
+  assert.deepEqual(await batch.run(rows,{signal:new AbortController().signal}),{status:"partial",written:2,unavailable:["Spotify"]});
   assert.deepEqual(accepted.map(x=>x.id),["tidal:8","qobuz:123"]);
 });
 test("read-only TIDAL check refuses expired token and other album IDs before any request",async()=>{
@@ -141,4 +142,16 @@ test("read-only TIDAL check does not repeat the GET after a transient server err
  }});
  await assert.rejects(readOnly.linkedCatalogCover({provider:"tidal",id:"tidal:1550545"},{checkOnly:true}));
  assert.equal(liveAttempts,1);assert.equal(calls.length,0);assert.equal(service.provider,"spotify");
+});
+test("only exact catalog endpoint failures are tagged for linked-cover queue",async()=>{
+  for(const [provider,id] of [["spotify",sid],["tidal","tidal:8"],["qobuz","qobuz:abc"]]){
+    const {service,calls}=setup(provider,u=>u.pathname.endsWith("/users/me")
+      ? {data:{attributes:{country:"IT"}}}
+      : new Response("{}",{status:404}));
+    await assert.rejects(service.linkedCatalogCover({provider,id}),{status:404,scope:"linked-album"});
+    assert.equal(calls.length,provider==="tidal"?2:1);
+  }
+  const {service,calls}=setup("tidal",()=>new Response("{}",{status:404}));
+  await assert.rejects(service.linkedCatalogCover({provider:"tidal",id:"tidal:8"}),e=>!e.scope);
+  assert.equal(calls.length,1);
 });

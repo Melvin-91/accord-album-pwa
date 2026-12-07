@@ -2,6 +2,14 @@ import {planLinkedCover} from "./album-cover-linked.mjs";
 
 // Compose the exact-link readers and the catalog cache. One short unit at a time;
 // an explicit next run after a long provider pause never repeats completed rows.
+const providerByHost = new Map([
+  ["open.spotify.com","Spotify"],["tidal.com","TIDAL"],["play.qobuz.com","Qobuz"]
+]);
+function coverProvider(link) {
+  try { return providerByHost.get(new URL(link).hostname); }
+  catch { return undefined; }
+}
+
 export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,now=()=>Date.now()}) {
   const completed=new Map();
   let active=false;
@@ -9,7 +17,8 @@ export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,n
     if(active) return {status:"running",written:0};
     active=true;
     let written=0,until=0;
-    const unavailable=new Set();
+    const unavailable=new Set(), deferred=new Set();
+    let missing=0;
     try {
       const counts=new Map();
       for(const row of rows)counts.set(row.id,(counts.get(row.id)??0)+1);
@@ -17,10 +26,10 @@ export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,n
       for(const row of rows) {
         signal.throwIfAborted();
         if(counts.get(row.id)!==1||completed.get(row.id)===row.revision)continue;
-        const service=/^https:\/\/([^/]+)/.exec(row.link??"")?.[1]??"unknown";
+        const service=coverProvider(row.link);
         if(unavailable.has(service))continue;
         const pause=pausedUntil(row);
-        if(Number.isFinite(pause)&&pause>now()){until=Math.max(until,pause);continue;}
+        if(Number.isFinite(pause)&&pause>now()){until=Math.max(until,pause);if(service)deferred.add(service);continue;}
         const expected=await cache.readCatalogReference(row.id);
         let candidate;
         try{
@@ -29,9 +38,15 @@ export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,n
           signal.throwIfAborted();
           const pauseAfterError=pausedUntil(row);
           if(Number.isFinite(pauseAfterError)&&pauseAfterError>now()){
-            until=Math.max(until,pauseAfterError);continue;
+            until=Math.max(until,pauseAfterError);if(service)deferred.add(service);continue;
           }
-          unavailable.add(service);
+          // A structured failure must refer to the exact album endpoint.
+          // An untyped error still stops that service; never guess from its message.
+          if(e?.scope==="linked-album"&&(e.status===404||e.status===410)){
+            missing++;
+            continue;
+          }
+          if(service)unavailable.add(service);
           continue;
         }
         if(candidate.status!=="ready")continue;
@@ -44,8 +59,13 @@ export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,n
         written++;
         onChange(candidate);
       }
-      if(until>now())return {status:"paused",until,written};
-      return {status:unavailable.size?"partial":"complete",written};
+      const details={
+        ...(unavailable.size?{unavailable:[...unavailable]}:{}),
+        ...(deferred.size?{deferred:[...deferred]}:{}),
+        ...(missing?{missing}:{})
+      };
+      if(until>now())return {status:"paused",until,written,...details};
+      return {status:unavailable.size||missing?"partial":"complete",written,...details};
     }finally{active=false;}
   }
   return {run};
