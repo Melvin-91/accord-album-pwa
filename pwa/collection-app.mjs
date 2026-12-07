@@ -1,4 +1,4 @@
-import { createLinkedCoverBatch } from "./album-cover-linked-queue.mjs";
+import { createLinkedCoverBatch } from "./album-cover-linked-queue.mjs?v=2";
 import { RECOVERY_KEY, MAX_BACKUP_BYTES, openAlbumRecoveryStorage, recoveryDestination, exportAlbumMusic, inspectAlbumMusic, backupCounts, restoreAlbumMusic } from "./album-music-backup.mjs?v=1";
 import {suiteFeedback,suiteSyncState,suiteConfirm,suiteInformation,installSuiteUpdate} from "./suite-interactions.mjs?v=2";
 import {readAppearance,applyAppearance,mountAppearance} from "./suite-accessibility.mjs?v=1";
@@ -133,7 +133,7 @@ function report(message, error = false, state = error ? "error" : "info") {
   }
 }
 async function services() {
-  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=26")
+  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=27")
     .then(({ createCollectionServices }) => createCollectionServices({
       storage: localStorage, session: sessionStorage, pageUrl: location.href }));
   return servicesPromise;
@@ -1662,7 +1662,14 @@ function mountLinkedCoverSearch() {
   };
   const batch=createLinkedCoverBatch({cache:covers,measure,current,
     read:async(edition,options)=>(await services()).linkedCatalogCover(edition,options),
-    pausedUntil:row=>row.link.startsWith("https://open.spotify.com/")?Number(localStorage.getItem("accord-spotify-rate-limit-until-v1")):0,
+    pausedUntil:row=>{
+      const key=[
+        ["https://open.spotify.com/","accord-spotify-rate-limit-until-v1"],
+        ["https://tidal.com/","accord-tidal-cooldown-until-v1"],
+        ["https://play.qobuz.com/","accord-qobuz-cooldown-until-v1"],
+      ].find(([prefix])=>row.link?.startsWith(prefix))?.[1];
+      return key?Number(localStorage.getItem(key)):0;
+    },
   });
   const readyRows=async signal=>{
     const rows=[];
@@ -1699,8 +1706,11 @@ function mountLinkedCoverSearch() {
         const art=document.querySelector('.album-card[data-id="'+CSS.escape(change.albumId)+'"] .artwork img[data-id]');
         void showLinkedArtwork(art).catch(()=>{});
       }});
-      status.textContent="Copertine aggiornate: "+done.written+"."+
-        (done.status==="paused"?" Fonte in pausa; riprova dopo il limite.":done.status==="partial"?" Un servizio non è disponibile; gli aggiornamenti riusciti restano.":"");
+      const details=[];
+      if(done.unavailable?.length)details.push("Non disponibili: "+done.unavailable.join(", ")+".");
+      if(done.deferred?.length)details.push("In pausa: "+done.deferred.join(", ")+".");
+      if(done.missing)details.push("Edizioni non trovate: "+done.missing+".");
+      status.textContent=["Copertine aggiornate: "+done.written+".",...details].join(" ");
     }catch{if(!controller.signal.aborted)status.textContent="Ricerca copertine interrotta.";}
     finally{if(liveRun===controller){liveRun=null;button.disabled=false;}}
   });

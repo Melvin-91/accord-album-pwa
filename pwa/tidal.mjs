@@ -176,7 +176,12 @@ export function createTidalTransport({
       }
       if (!result.ok && result.status !== 304) {
         const suffix = method !== "GET" && result.status >= 500 ? " Esito incerto: non ripetere la scrittura." : "";
-        throw new Error(`TIDAL HTTP ${result.status}.${result.status === 429 ? " Cooldown Retry-After condiviso attivo." : ""}${suffix}`);
+        const error=new Error(`TIDAL HTTP ${result.status}.${result.status === 429 ? " Cooldown Retry-After condiviso attivo." : ""}${suffix}`);
+        const target=new URL(url);
+        if(method==="GET"&&target.pathname==="/v2/albums"&&/^[1-9][0-9]{0,31}$/.test(target.searchParams.get("filter[id]")??"")){
+          Object.assign(error,{scope:"linked-album",status:result.status});
+        }
+        throw error;
       }
       if (result.status === 204) return {};
       if (result.status === 304 && !entry) throw new Error("TIDAL: risposta 304 senza cache.");

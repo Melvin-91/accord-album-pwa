@@ -1,7 +1,7 @@
 import { createSpotifyJsonReader, createSpotifyTransport, spotifyAlbumSearchRecords, spotifyRedirectUriForPage } from "./core.mjs?v=54";
 import { createMusicServiceGate, createTidalAuth, createTidalTransport, tidalAlbumRecords, tidalAlbumArtwork,
-  tidalAlbumId, tidalResources } from "./tidal.mjs?v=19";
-import { createQobuzClient, qobuzAlbumId, qobuzCredentials, qobuzCoverUrl } from "./qobuz.mjs?v=12";
+  tidalAlbumId, tidalResources } from "./tidal.mjs?v=20";
+import { createQobuzClient, qobuzAlbumId, qobuzCredentials, qobuzCoverUrl } from "./qobuz.mjs?v=13";
 import { abortable } from "./service-requests.mjs?v=4";
 import { catalogTarget, readAlbumDuration } from "./music-completion.mjs?v=7";
 import { catalogCriteriaMatch, catalogNameKey } from "./collection-qol.mjs?v=4";
@@ -139,7 +139,9 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
         headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(etag ? { "If-None-Match": etag } : {}) },
         credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal }, true, null, { duration });
       if (!response.ok && response.status !== 304) {
-        throw new Error(`Spotify HTTP ${response.status}. Verifica l'accesso nelle impostazioni.`);
+        const error=new Error(`Spotify HTTP ${response.status}. Verifica l'accesso nelle impostazioni.`);
+        if(/^albums\/[A-Za-z0-9]{22}$/.test(path))Object.assign(error,{scope:"linked-album",status:response.status});
+        throw error;
       }
       return response;
     }), signal);

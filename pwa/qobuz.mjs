@@ -127,9 +127,13 @@ export function createQobuzClient({ appId, token, fetch: request = (...args) => 
       if (/Retry-After|Stato richieste/.test(error.message)) throw error;
       throw new Error("Connessione Qobuz non riuscita." + (write ? " Esito incerto: verifica su Qobuz." : ""));
     }
-    if (response.status !== 200) throw new Error(`Qobuz ha risposto HTTP ${response.status}.`
-      + (response.status === 429 ? " Pausa Retry-After condivisa attiva." : "")
-      + (write ? " Verifica lo stato remoto prima di riprovare." : ""));
+    if (response.status !== 200) {
+      const error=new Error(`Qobuz ha risposto HTTP ${response.status}.`
+        + (response.status === 429 ? " Pausa Retry-After condivisa attiva." : "")
+        + (write ? " Verifica lo stato remoto prima di riprovare." : ""));
+      if(!write&&path==="album/get")Object.assign(error,{scope:"linked-album",status:response.status});
+      throw error;
+    }
     let result;
     try { result = await abortable(response.json(), signal); }
     catch {
