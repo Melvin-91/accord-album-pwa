@@ -1,8 +1,9 @@
-const CACHE = "accord-album-pwa-v6.6.3";
+const CACHE = "accord-album-pwa-v6.6.4";
 const FILES = [
   "./",
   "./index.html",
   "./collection.css?v=22",
+  "./collection.css?v=23",
   "./physical-collection.css?v=3",
   "./suite.css?v=15",
   "./suite-accessibility.mjs?v=1",
@@ -13,7 +14,7 @@ const FILES = [
   "./unified-library.mjs?v=1",
   "./core.mjs?v=54",
   "./core.mjs?v=51",
-  "./collection-app.mjs?v=96",
+  "./collection-app.mjs?v=97",
   "./album-music-backup.mjs?v=1",
   "./album-cover-reference.mjs?v=1",
   "./transfer-queue.mjs?v=5",
@@ -38,6 +39,7 @@ const FILES = [
   "./duration-sync.mjs?v=1",
   "./collection-services.mjs?v=22",
   "./collection-services.mjs?v=23",
+  "./collection-services.mjs?v=24",
   "./edition-comparison.mjs?v=5",
   "./music-suggestion-filters.mjs?v=4",
   "./music-suggestion-recipes.mjs?v=2",
@@ -56,6 +58,7 @@ const FILES = [
   "./music-library-choices.mjs?v=2",
   "./manifest.json?brand=album-658-brand",
   "./assets/malt_metal.ico",
+  "./assets/tidal-wide-white-rgb.png",
   "./assets/accord-180.png?brand=album-658-brand",
   "./assets/accord-192.png?brand=album-658-brand",
   "./assets/accord-512.png?brand=album-658-brand",

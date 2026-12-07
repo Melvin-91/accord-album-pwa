@@ -1343,27 +1343,24 @@ test("TIDAL collection search resolves the official search identifier and return
   assert.equal(f.calls[2].url.searchParams.get("include"), "albums.artists,albums.coverArt");
   assert.equal(f.calls[2].url.searchParams.get("countryCode"), "IT");
 });
-test("private Discovery check uses one exact read and never refreshes or writes", async () => {
+test("cover search offers matching explicit editions, without hydrating unrelated results", async () => {
   const high = "https://resources.tidal.com/images/sample/1280x1280.jpg";
-  const f = tidalSearchFixture(({url},doc)=>{
-    assert.equal(url.pathname,"/v2/albums/1550545");
-    assert.equal(url.searchParams.get("include"),"artists,coverArt");
-    assert.equal(url.searchParams.get("countryCode"),"IT");
-    return reply({data:{...doc.data[0],id:"1550545"},included:doc.included.map(row=>row.type==="artworks"
-      ? {...row,attributes:{files:[{href:high,meta:{width:1280,height:1280}}]}} : row)});
+  const f=tidalSearchFixture(({url},doc)=>{
+    if(!url.pathname.endsWith("/relationships/albums"))return null;
+    const row=doc.data[0], attr=row.attributes;
+    return reply({data:[row,{...row,id:"13",attributes:{...attr,version:"Remaster"}},
+      {...row,id:"14",attributes:{...attr,title:"Unrelated"}}],
+      included:doc.included.map(x=>x.type==="artworks"?{...x,attributes:{files:[{href:high,meta:{width:1280,height:1280}}]}}:x),
+      links:{next:"https://openapi.tidal.com/v2/searchResults/opaque-result/relationships/albums?cursor=more"}});
   });
-  assert.equal(await f.services.readDiscoveryCoverForPrivateCheck(),high);
-  assert.equal(f.calls.length,1); assert.equal(f.calls[0].options.method,"GET");
-  const expired=tidalSearchFixture();
-  const key="accord-tidal-token-v1", orig=JSON.parse(expired.disk.getItem(key));
-  expired.disk.setItem(key,JSON.stringify({...orig,expires:Date.now()-1,refresh_token:"fixture"}));
-  await assert.rejects(expired.services.readDiscoveryCoverForPrivateCheck(),/da rinnovare/);
-  assert.equal(expired.calls.length,0);
-  const mismatch=tidalSearchFixture();
-  await assert.rejects(mismatch.services.readDiscoveryCoverForPrivateCheck(),/edizione diversa/);
-  assert.equal(mismatch.calls.length,1);
+  const result=await f.services.searchTidalCoverAlternatives({artist:"Test Artist",title:"Search Album"});
+  assert.deepEqual(result.editions.map(e=>[e.id,e.name,e.image]),[
+    ["tidal:12","Search Album",high],["tidal:13","Search Album (Remaster)",high]]);
+  assert.equal(result.isCurrent(),true);
+  assert.deepEqual(f.calls.map(({url})=>url.pathname),[
+    "/v2/searchResults","/v2/searchResults/opaque-result/relationships/albums"]);
+  f.services.select("spotify"); assert.equal(result.isCurrent(),false);
 });
-
 test("catalog completeness is exposed for association checks without changing the existing search result shape", async () => {
   const complete = tidalSearchFixture();
   assert.ok(Array.isArray(await complete.services.search("Search Album")));
@@ -1663,7 +1660,7 @@ test("the active shell contains only collection workflows and precaches its comp
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   const html = read("index.html"), app = read("collection-app.mjs"), sw = read("sw.js");
   assertAlbumEntryCached(html, sw);
-  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=22">/);
+  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=23">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/physical-collection\.css\?v=3">/);
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
   assert.match(html, /id="duplicates"/); assert.match(html, /Content-Security-Policy/);
