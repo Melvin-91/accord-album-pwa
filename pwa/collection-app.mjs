@@ -1,3 +1,4 @@
+import { createLinkedCoverBatch } from "./album-cover-linked-queue.mjs";
 import { RECOVERY_KEY, MAX_BACKUP_BYTES, openAlbumRecoveryStorage, recoveryDestination, exportAlbumMusic, inspectAlbumMusic, backupCounts, restoreAlbumMusic } from "./album-music-backup.mjs?v=1";
 import {suiteFeedback,suiteSyncState,suiteConfirm,suiteInformation,installSuiteUpdate} from "./suite-interactions.mjs?v=2";
 import {readAppearance,applyAppearance,mountAppearance} from "./suite-accessibility.mjs?v=1";
@@ -5,7 +6,7 @@ import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntent
 import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
-import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=23";
+import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=24";
 import { createCollectionSync } from "./collection-sync.mjs?v=16";
 import { configureMusicAppLink, openAssociatedEditionDialog, selectedMusicEdition, setTidalAlbumLinkResolver,
   webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=8";
@@ -132,7 +133,7 @@ function report(message, error = false, state = error ? "error" : "info") {
   }
 }
 async function services() {
-  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=24")
+  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=26")
     .then(({ createCollectionServices }) => createCollectionServices({
       storage: localStorage, session: sessionStorage, pageUrl: location.href }));
   return servicesPromise;
@@ -488,6 +489,53 @@ function showDuplicates(index = 0) {
   }
   if (!dialog.open) dialog.showModal();
 }
+const coverImage = (source, signal, template) => new Promise(resolve => {
+  if(signal?.aborted)return resolve(null);
+  const image=template?template.cloneNode(false):new Image();
+  image.removeAttribute("src"); image.referrerPolicy="no-referrer"; image.loading="eager";
+  function finish(ok){
+    clearTimeout(deadline);
+    signal?.removeEventListener("abort",cancel);
+    image.onload=image.onerror=null;
+    if(!ok)image.removeAttribute("src");
+    resolve(ok&&image.naturalWidth&&image.naturalHeight?image:null);
+  }
+  const cancel=()=>finish(false);
+  const deadline=setTimeout(cancel,8000);
+  signal?.addEventListener("abort",cancel,{once:true});
+  image.onload=()=>finish(true);image.onerror=cancel;image.src=source;
+});
+async function showLinkedArtwork(image) {
+  if(!image?.isConnected||navigator.onLine===false)return;
+  const {id,hash}=image.dataset;
+  const isCurrent=()=>image.isConnected&&image.dataset.hash===hash&&
+    !image.parentElement.querySelector(".qol-personal-art");
+  const source=await covers.getCatalogSource(id);
+  const recorded=await covers.readCatalogReference(id);
+  if(!source||recorded.sourceId!==id||recorded.url!==source.image||!isCurrent()||image.getAttribute("src")===source.image)return;
+  const replacement=await coverImage(source.image,null,image);
+  if(!replacement||!isCurrent())return;
+  const latest=await covers.readCatalogReference(id);
+  if(latest.sourceId!==id||latest.url!==source.image||!isCurrent())return;
+  replacement.classList.add("loaded"); replacement.dataset.linkedCover=source.provider;
+  const art=image.parentElement;
+  image.replaceWith(replacement);
+  const placeholder=art.querySelector("span");
+  if(placeholder)placeholder.hidden=true;
+  const card=art.closest(".album-card");
+  card?.querySelector(".linked-cover-source")?.remove();
+  const names={spotify:"Spotify",tidal:"TIDAL",qobuz:"Qobuz"}, service=names[source.provider];
+  if(card&&service){
+    const link=node("a","",{class:"linked-cover-source",href:source.edition,target:"_blank",rel:"noopener noreferrer","aria-label":"Copertina: apri album su "+service});
+    const assets=new URL(location.pathname.endsWith("/pwa/")||location.pathname.endsWith("/pwa/index.html")?"../assets/":"./assets/",location.href);
+    if(source.provider==="spotify")link.append(
+      node("img","",{src:new URL("spotify-full-white.svg",assets).href,alt:"Spotify",width:"70"}));
+    else if(source.provider==="tidal")link.append(
+      node("img","",{src:new URL("tidal-wide-white-rgb.png",assets).href,alt:"TIDAL",width:"66"}));
+    else link.textContent=service;
+    art.after(link);
+  }
+}
 const coverObserver = new IntersectionObserver((entries) => {
   if (albumRecoveryProfile()) return;
   for (const entry of entries) {
@@ -512,6 +560,7 @@ const coverObserver = new IntersectionObserver((entries) => {
       image.onload = () => { image.classList.add("loaded"); placeholder.hidden = true; };
       image.onerror = () => { image.classList.remove("loaded"); };
       image.src = source;
+      void showLinkedArtwork(image).catch(()=>{});
     }).catch((error) => report(error.message, true));
   }
 }, { rootMargin: "200px" });
@@ -1468,8 +1517,43 @@ function mountAlbumCoverSearch() {
   label.append(query);
   const items=node("div","",{class:"suite-tool-list"}), results=node("div","");
   const feedback=node("p","",{role:"status"}), photo=node("div","");
-  panel.append(node("summary","Cerca copertine"),label,items,feedback,results,photo);
+  panel.append(node("summary","Anteprima da TIDAL"),label,items,feedback,results,photo);
   host.append(panel);
+  const testButton=node("button","Verifica collegamento TIDAL",{type:"button",class:"secondary"});
+  const testStatus=node("p","",{role:"status"});
+  const testPicture=node("div","");
+  panel.append(testButton,testStatus,testPicture);
+  let sampleController;
+  testButton.addEventListener("click",async()=>{
+    if(sampleController||testButton.disabled)return;
+    const controller=new AbortController();sampleController=controller;
+    testButton.disabled=true;
+    testStatus.textContent="Verifica su Discovery in corso. Nessuna modifica alla raccolta.";
+    const limit=setTimeout(()=>controller.abort(),30000);
+    try{
+      const sample={provider:"tidal",id:"tidal:1550545"};
+      const result=await (await services()).linkedCatalogCover(sample,{signal:controller.signal,checkOnly:true});
+      const image=result?.image&&trustedCoverUrl(result.image)?await coverImage(result.image,controller.signal):null;
+      if(!image||Math.min(image.naturalWidth,image.naturalHeight)<500){
+        testStatus.textContent="Prova non riuscita: nessuna immagine nitida restituita da TIDAL.";return;
+      }
+      image.alt="Copertina Discovery — Daft Punk";
+      image.className="comparison-artwork";
+      const logo=document.querySelector('link[rel="apple-touch-icon"]');
+      const attribution=node("a","",{class:"linked-cover-source",href:"https://tidal.com/browse/album/1550545",
+        target:"_blank",rel:"noopener noreferrer","aria-label":"Apri Discovery su TIDAL"});
+      if(logo)attribution.append(node("img","",{src:new URL("tidal-wide-white-rgb.png",logo.href).href,alt:"TIDAL",width:"66"}));
+      else attribution.textContent="TIDAL";
+      testPicture.replaceChildren(image,attribution);
+      testStatus.textContent="Discovery: "+image.naturalWidth+" × "+image.naturalHeight+" px. Raccolta invariata.";
+    }catch(error){
+      testStatus.textContent=/sessione|accesso|client id/i.test(error?.message)
+        ?"Serve una sessione TIDAL già attiva. Nessuna modifica."
+        :"Verifica TIDAL non riuscita. Nessuna modifica.";
+    }finally{clearTimeout(limit);sampleController=null;}
+  });
+  dialog.addEventListener("close",()=>sampleController?.abort());
+
   const comparable=value=>String(value??"").normalize("NFKC").toLowerCase().trim();
   let active=null, generation=0, removeImage=()=>{};
   const clear=()=>{
@@ -1557,6 +1641,72 @@ function mountAlbumCoverSearch() {
   query.addEventListener("input",choices);
   dialog.addEventListener("close",()=>{panel.open=false;clear();});
 }
+function mountLinkedCoverSearch() {
+  const host=$("collectionTools")?.querySelector(".suite-tool-list");
+  if(!host||albumRecoveryProfile())return;
+  const button=node("button","Cerca copertine",{type:"button",class:"secondary","data-command-icon":"album"});
+  const status=node("p","",{role:"status"});
+  host.prepend(button,status);
+  let liveRun;
+  function rowFor(album) {
+    if(!album)return null;
+    const artKey=scoutIdentity(album.artist,album.name);
+    const personal=()=>validPersonalCover(readPersonalCovers(localStorage)[artKey]);
+    const privateArt=personal();
+    return {id:album.id,link:album.url,revision:JSON.stringify([album,privateArt]),cover:privateArt?{kind:"personal"}:null};
+  }
+  const current=id=>rowFor(store?.state.albums.find(album=>album.id===id));
+  const measure=async(source,{signal})=>{
+    const checked=await coverImage(source,signal);
+    return checked?{width:checked.naturalWidth,height:checked.naturalHeight}:null;
+  };
+  const batch=createLinkedCoverBatch({cache:covers,measure,current,
+    read:async(edition,options)=>(await services()).linkedCatalogCover(edition,options),
+    pausedUntil:row=>row.link.startsWith("https://open.spotify.com/")?Number(localStorage.getItem("accord-spotify-rate-limit-until-v1")):0,
+  });
+  const readyRows=async signal=>{
+    const rows=[];
+    for(const album of store.state.albums.slice()){
+      signal.throwIfAborted();
+      const row=rowFor(album);
+      if(row.cover?.kind==="personal")continue;
+      const linked=await covers.getCatalogSource(row.id);
+      const old=await covers.get(row.id);
+      const knownUrl=linked?.image ?? await covers.getUrl(row.id);
+      if(knownUrl&&trustedCoverUrl(knownUrl)){
+        const size=await measure(knownUrl,{signal});
+        if(size)row.cover={kind:"catalog",...size};
+      }
+      if(!row.cover&&old){
+        const url=URL.createObjectURL(new Blob([old],{type:"image/jpeg"}));
+        try{
+          const size=await measure(url,{signal});
+          row.cover={kind:"catalog",...size};
+        } finally {URL.revokeObjectURL(url);}
+      }
+      rows.push(row);
+    }
+    return rows;
+  };
+  button.addEventListener("click",async()=>{
+    if(!store||liveRun)return;
+    if(navigator.onLine===false){status.textContent="Nessuna connessione. Le copertine attuali restano.";return;}
+    const controller=new AbortController();liveRun=controller;
+    status.textContent="Ricerca copertine in corso.";button.disabled=true;
+    try{
+      const rows=await readyRows(controller.signal);
+      const done=await batch.run(rows,{signal:controller.signal,onChange:change=>{
+        const art=document.querySelector('.album-card[data-id="'+CSS.escape(change.albumId)+'"] .artwork img[data-id]');
+        void showLinkedArtwork(art).catch(()=>{});
+      }});
+      status.textContent="Copertine aggiornate: "+done.written+"."+
+        (done.status==="paused"?" Fonte in pausa; riprova dopo il limite.":done.status==="partial"?" Un servizio non è disponibile; gli aggiornamenti riusciti restano.":"");
+    }catch{if(!controller.signal.aborted)status.textContent="Ricerca copertine interrotta.";}
+    finally{if(liveRun===controller){liveRun=null;button.disabled=false;}}
+  });
+  window.addEventListener("pagehide",()=>liveRun?.abort(),{once:true});
+}
+mountLinkedCoverSearch();
 mountAlbumCoverSearch();
 
 $("resetCollectionFilters").addEventListener("click",clearCollectionFilters);
