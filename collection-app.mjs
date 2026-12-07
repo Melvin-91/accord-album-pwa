@@ -132,7 +132,7 @@ function report(message, error = false, state = error ? "error" : "info") {
   }
 }
 async function services() {
-  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=23")
+  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=24")
     .then(({ createCollectionServices }) => createCollectionServices({
       storage: localStorage, session: sessionStorage, pageUrl: location.href }));
   return servicesPromise;
@@ -1459,52 +1459,105 @@ dockObserver.observe($("collectionDock"));
 function clearCollectionFilters(){for(const id of ["statusFilter","genreFilter","formatFilter","metadataFilter","durationFilter"])$(id).value="";$("favoritesFilter").checked=false;revealedAlbum=null;revealOrigin=null;visibleLimit=40;closeAlbumOptions();render()}
 $("openCollectionFilters").addEventListener("click",()=>$("collectionFilters").showModal());
 $("openCollectionTools").addEventListener("click",()=>$("collectionTools").showModal());
-function mountDiscoveryCoverCheck() {
-  const host=$("collectionTools")?.querySelector(".suite-tool-list");
-  if (albumRecoveryProfile() || !host || host.querySelector("[data-tidal-discovery-check]")) return false;
-  const panel=node("section","",{"data-tidal-discovery-check":""});
-  const runCheck=node("button","Verifica copertina Discovery",{type:"button",class:"secondary"});
-  const result=node("p","",{role:"status"});
-  panel.append(runCheck,result);
+function mountAlbumCoverSearch() {
+  const dialog=$("collectionTools"),host=dialog?.querySelector(".suite-tool-list");
+  if (albumRecoveryProfile()||!host) return;
+  const panel=node("details","",{class:"filter-disclosure"});
+  const query=node("input","",{type:"search",maxlength:"120",autocomplete:"off"});
+  const label=node("label","Filtra gli album della raccolta");
+  label.append(query);
+  const items=node("div","",{class:"suite-tool-list"}), results=node("div","");
+  const feedback=node("p","",{role:"status"}), photo=node("div","");
+  panel.append(node("summary","Cerca copertine"),label,items,feedback,results,photo);
   host.append(panel);
-  const close=()=>controller?.abort();
-  let controller=null;
-  $("collectionTools").addEventListener("close",close);
-  runCheck.addEventListener("click",async()=>{
-    if (controller || albumRecoveryProfile()) return;
-    controller=new AbortController();
-    const local=controller,signal=AbortSignal.any([local.signal,AbortSignal.timeout(20000)]);
-    runCheck.disabled=true;
-    result.textContent="Controllo in corso…";
-    try {
-      const client=await services();
-      if (client.provider!=="tidal") {
-        result.textContent="Per il collaudo usa TIDAL come servizio di Album.";return;
-      }
-      const url=await client.readDiscoveryCoverForPrivateCheck({signal});
-      signal.throwIfAborted();
-      if (!url) { result.textContent="TIDAL non ha fornito una variante più grande da provare.";return; }
-      // Only a transient browser decode. No rendering, cache write, or data export.
-      const probe=new Image();probe.referrerPolicy="no-referrer";
-      const stop=()=>probe.removeAttribute("src");
-      signal.addEventListener("abort",stop,{once:true});
-      try{
-        probe.src=url;await probe.decode();signal.throwIfAborted();
-        const {naturalWidth:w,naturalHeight:h}=probe;
-        if(!w||!h||w>2000||h>2000) throw Error("Dimensioni non valide.");
-        result.textContent=`Discovery · ${w} × ${h} px · ${Math.min(w,h)>=1000 ? "Alta risoluzione" : "Risoluzione standard"}`;
-      }finally{signal.removeEventListener("abort",stop);stop();}
-    }catch(error){
-      if (!local.signal.aborted) result.textContent=/sessione|accesso|client id/i.test(error?.message)
-        ? "Sessione TIDAL non utilizzabile in questo browser." : "Collaudo non riuscito. Nessuna modifica.";
-    }finally{
-      if(local.signal.aborted) result.textContent="";
-      controller=null;
+  const comparable=value=>String(value??"").normalize("NFKC").toLowerCase().trim();
+  let active=null, generation=0, removeImage=()=>{};
+  const clear=()=>{
+    generation++;active?.abort();active=null;removeImage();removeImage=()=>{};
+    results.replaceChildren();photo.replaceChildren();feedback.textContent="";
+  };
+  function choices() {
+    clear();items.replaceChildren();
+    if (!store||!panel.open) return;
+    const words=comparable(query.value).split(/\s+/).filter(Boolean);
+    if (!words.length) {items.append(node("p","Scrivi un titolo o artista, poi scegli un album."));return;}
+    const albums=store.state.albums.filter(a=>words.every(w=>comparable(a.artist+" "+a.name).includes(w)));
+    if (!albums.length) items.append(node("p","Nessun album nella raccolta corrisponde."));
+    for (const album of albums.slice(0,12)) {
+      const choose=node("button",album.artist+" · "+album.name,{type:"button",class:"secondary"});
+      choose.addEventListener("click",()=>void search(album));items.append(choose);
     }
-  });
-  return true;
+    if (albums.length>12) items.append(node("p","Affina la ricerca per vedere gli altri album."));
+  }
+  async function search(album) {
+    clear();
+    const id=generation, controller=new AbortController();active=controller;
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(25000)]);
+    const current=()=>{
+      if (!panel.open||!dialog.open||id!==generation||controller.signal.aborted||albumRecoveryProfile())return false;
+      try{store.assertCurrent();}catch{return false;}
+      const live=store.state.albums.find(a=>a.id===album.id);
+      return live?.artist===album.artist&&live.name===album.name;
+    };
+    feedback.textContent="Cerco le edizioni su TIDAL…";
+    try{
+      const client=await services();
+      if (!current())return;
+      if (client.provider!=="tidal"){feedback.textContent="Per cercare copertine seleziona TIDAL come servizio di Album.";return;}
+      const result=await client.searchTidalCoverAlternatives({artist:album.artist,title:album.name},{signal});
+      if(!current())return;
+      if(!result.isCurrent()){feedback.textContent="La ricerca è cambiata. Scegli di nuovo l’album.";return;}
+      feedback.textContent=result.editions.length?
+        "Scegli un’edizione per vedere la copertina. Non verrà salvata.":
+        "Non ho trovato copertine adatte nella risposta di TIDAL.";
+      if(result.editions.length){
+        const icon=document.querySelector('link[rel="apple-touch-icon"]');
+        if(!icon){feedback.textContent="Anteprima non disponibile.";return;}
+        const source=node("div","",{class:"tidal-cover-attribution"});
+        source.append(node("img","",{src:new URL("tidal-wide-white-rgb.png",icon.href).href,
+          alt:"TIDAL",width:"151",height:"20"}));
+        results.append(source);
+      }
+      for(const edition of result.editions){
+        const row=node("div","");
+        const button=node("button",[edition.name,edition.date,"Mostra copertina"].filter(Boolean).join(" · "),
+          {type:"button",class:"secondary"});
+        button.addEventListener("click",()=>{
+          if(!current()||!result.isCurrent()){removeImage();feedback.textContent="Raccolta o servizio cambiato. Ripeti la ricerca.";return;}
+          if(!trustedCoverUrl(edition.image)||!/^https:\/\/tidal\.com\/browse\/album\/[1-9][0-9]*$/.test(edition.url))return;
+          removeImage();photo.replaceChildren();
+          const img=node("img","",{alt:"Copertina di "+edition.name,width:"240",decoding:"async",referrerpolicy:"no-referrer"});
+          const status=node("p","Misuro la risoluzione…",{role:"status"});
+          const link=node("a","Apri l’edizione su TIDAL",{href:edition.url,target:"_blank",rel:"noopener noreferrer"});
+          img.hidden=true;
+          removeImage=()=>{img.removeAttribute("src");photo.replaceChildren();};
+          img.addEventListener("load",()=>{
+            if(!img.isConnected)return;
+            if(!current()||!result.isCurrent()){removeImage();return;}
+            const {naturalWidth:w,naturalHeight:h}=img;
+            if(!w||!h||w>2000||h>2000){removeImage();feedback.textContent="Anteprima non disponibile.";return;}
+            status.textContent=`${w} × ${h} px · ${Math.min(w,h)>=1000 ? "Alta risoluzione" : "Risoluzione standard"} · TIDAL`;
+            img.hidden=false;
+          },{once:true});
+          img.addEventListener("error",()=>{
+            if(img.isConnected){removeImage();feedback.textContent="Immagine non disponibile.";}
+          },{once:true});
+          photo.append(status,img,link);
+          img.src=edition.image;
+        });
+        row.append(button);results.append(row);
+      }
+    }catch(error){
+      if(current())feedback.textContent=/sessione|accesso|client id/i.test(error?.message)
+        ? "Il collegamento a TIDAL non è disponibile. Verificalo nelle impostazioni."
+        : "Ricerca copertine non disponibile. Nessun dato modificato.";
+    }finally{if(active===controller)active=null;}
+  }
+  panel.addEventListener("toggle",choices);
+  query.addEventListener("input",choices);
+  dialog.addEventListener("close",()=>{panel.open=false;clear();});
 }
-mountDiscoveryCoverCheck();
+mountAlbumCoverSearch();
 
 $("resetCollectionFilters").addEventListener("click",clearCollectionFilters);
 for(const btn of document.querySelectorAll("[data-collection-view]"))btn.addEventListener("click",()=>{$("qolView").value=btn.dataset.collectionView;$("qolView").dispatchEvent(new Event("change"));});

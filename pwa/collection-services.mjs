@@ -243,31 +243,42 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
         client_id: clientId, code_verifier: verifier, redirect_uri: redirect }), clientId, revision);
       return true;
     },
-    // One fixed public edition, using only the already active TIDAL session.
-    async readDiscoveryCoverForPrivateCheck({ signal } = {}) {
-      const clientId = (storage.getItem(TIDAL_CLIENT) || "").trim() || tidalAuth.clientId();
-      const epoch = gate.epoch, revision = accountRevision();
-      const guard = () => {
+    async searchTidalCoverAlternatives({artist,title}, {signal} = {}) {
+      const who=catalogNameKey(artist), what=catalogNameKey(title);
+      if (!who || !what || who.length+what.length>200) throw new Error("Titolo o artista non validi.");
+      const epoch=gate.epoch, revision=accountRevision(), clientId=tidalClientId();
+      const guard=()=>{
         signal?.throwIfAborted();
-        gate.assert("tidal", epoch);
-        const currentId = (storage.getItem(TIDAL_CLIENT) || "").trim() || tidalAuth.clientId();
-        if (revision !== accountRevision() || clientId !== currentId)
-          throw new Error("Account cambiato: prova scartata.");
+        gate.assert("tidal",epoch);
+        if (revision!==accountRevision() || clientId!==tidalClientId())
+          throw new Error("Account cambiato: risultati scartati.");
       };
       guard();
-      const token = await tidalAuth.access(clientId, { signal, allowRefresh:false });
+      const token=await tidalAuth.access(clientId,{signal});
       guard();
-      let attempted = false;
-      const params = new URLSearchParams({countryCode:"IT",include:"artists,coverArt"});
-      const doc = await tidal.request(`albums/1550545?${params}`, token, { signal, beforeRead:()=>{
-        guard();
-        if (attempted) throw new Error("Il collaudo consente una sola lettura.");
-        attempted = true;
-      } });
+      const path=await tidal.searchPath(artist.trim()+" "+title.trim(),"albums",token,{
+        countryCode:"IT",include:"albums.artists,albums.coverArt",signal});
       guard();
-      if (doc.data?.type !== "albums" || doc.data?.id !== "1550545")
-        throw new Error("TIDAL ha restituito un’edizione diversa.");
-      return tidalAlbumArtwork([doc], {preview:true}).get("tidal:1550545") || null;
+      const doc=await tidal.request(path,token,{signal,beforeRead:guard});
+      guard();
+      // Search results are explicit editions, never a saved association.
+      if (!Array.isArray(doc.data)) throw new Error("Ricerca TIDAL incompleta.");
+      const ids=new Set(doc.data.slice(0,30).filter(row=>row?.type==="albums").map(row=>"tidal:"+row.id));
+      const covers=tidalAlbumArtwork([doc],{preview:true});
+      const attributes=new Map(tidalResources([doc]).filter(row=>row.type==="albums").map(row=>["tidal:"+row.id,row.attributes]));
+      const seen=new Set(), editions=[];
+      for (const album of tidalAlbumRecords([doc])) {
+        const attr=attributes.get(album.id), image=covers.get(album.id);
+        if (!ids.has(album.id)||!image||!/^tidal:[1-9][0-9]*$/.test(album.id)||seen.has(album.id)||
+            catalogNameKey(album.artist)!==who||
+            !(catalogNameKey(album.name)===what||catalogNameKey(attr?.title)===what)) continue;
+        seen.add(album.id);
+        const date=typeof attr?.releaseDate==="string"&&/^\d{4}(?:-\d{2}-\d{2})?$/.test(attr.releaseDate)?attr.releaseDate:"";
+        editions.push({id:album.id,name:album.name,artist:album.artist,date,image,
+          url:"https://tidal.com/browse/album/"+album.id.slice(6)});
+        if (editions.length===6) break;
+      }
+      return {editions,isCurrent:()=>{try{guard();return true;}catch{return false;}}};
     },
     async resolveTidalAlbum(value) {
       const epoch = gate.epoch, revision = accountRevision(), clientId = tidalClientId();

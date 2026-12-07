@@ -260,3 +260,14 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflo
   }
   #albumList[data-view=grid]>.album-card>.qol-select{grid-area:selection}
 }
+
+/* TIDAL's full horizontal mark, unchanged, with 2x mark height clear space. */
+.tidal-cover-attribution {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  padding: 40px;
+  background: #000;
+  margin-block: 0.6rem;
+}
+.tidal-cover-attribution img { display: block; max-width: 100%; height: auto; }
