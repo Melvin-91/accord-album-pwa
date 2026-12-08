@@ -1660,7 +1660,7 @@ test("the active shell contains only collection workflows and precaches its comp
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   const html = read("index.html"), app = read("collection-app.mjs"), sw = read("sw.js");
   assertAlbumEntryCached(html, sw);
-  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=27">/);
+  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=28">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/physical-collection\.css\?v=3">/);
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
   assert.match(html, /id="duplicates"/); assert.match(html, /Content-Security-Policy/);
