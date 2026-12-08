@@ -1,4 +1,5 @@
 import {linkedCoverPrecheck,planLinkedCover} from "./album-cover-linked.mjs";
+import {abortable} from "./service-requests.mjs?v=4";
 
 // Compose the exact-link readers and the catalog cache. One short unit at a time;
 // an explicit next run after a long provider pause never repeats completed rows.
@@ -8,6 +9,30 @@ const providerByHost = new Map([
 function coverProvider(link) {
   try { return providerByHost.get(new URL(link).hostname); }
   catch { return undefined; }
+}
+
+// Bound current-cover inspection, not provider API concurrency. Preserve row
+// identities and finishing order of the later catalog pass.
+export async function prepareCoverRows(rows,{signal,prepare,onProgress=()=>{},inspectTimeout=18000}){
+  let next=0,done=0;
+  async function worker(){
+    while(next<rows.length){
+      signal.throwIfAborted();
+      const row=rows[next++];
+      const limited=AbortSignal.any([signal,AbortSignal.timeout(inspectTimeout)]);
+      try{
+        const cover=await abortable(prepare(row,limited),limited);
+        signal.throwIfAborted();
+        row.cover=cover;
+      }catch(error){
+        signal.throwIfAborted();
+        // An unknown existing image is not permission to replace it.
+        row.cover={kind:"unmeasured"};
+      }
+      onProgress(++done,rows.length);
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(4,rows.length)},worker));
 }
 
 export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,now=()=>Date.now()}) {
@@ -35,7 +60,7 @@ export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,n
         if(unavailable.has(service)){report("not_checked",service);continue;}
         const pause=pausedUntil(row);
         if(Number.isFinite(pause)&&pause>now()){until=Math.max(until,pause);if(service)deferred.add(service);report("deferred",service);continue;}
-        const expected=await cache.readCatalogReference(row.id);
+        const expected=await abortable(cache.readCatalogReference(row.id),signal);
         let candidate;
         try{
           candidate=await planLinkedCover(row,{readers,measure,current,signal});

@@ -342,3 +342,43 @@ test("Linked Spotify distinguishes missing access, changed client and a failed r
     assert.equal(service.provider,"tidal");
   }
 });
+
+test("preflight traverses a large collection in stable order with bounded concurrency",async()=>{
+  const {prepareCoverRows}=await import("./album-cover-linked-queue.mjs");
+  const rows=Array.from({length:360},(_,id)=>({id,cover:null}));
+  let live=0,peak=0,progress=[];
+  await prepareCoverRows(rows,{signal:new AbortController().signal,onProgress:(i,n)=>progress.push([i,n]),
+    prepare:async row=>{
+      live++;peak=Math.max(peak,live);
+      await Promise.resolve();
+      live--;
+      return {width:row.id+1,height:512,kind:"catalog"};
+    }});
+  assert.equal(peak,4);
+  assert.deepEqual(progress[0],[1,360]);assert.deepEqual(progress.at(-1),[360,360]);
+  assert.ok(rows.every((row,i)=>row.cover.width===i+1));
+});
+
+test("preflight preserves an unresponsive existing cover and still measures following rows",async()=>{
+  const {prepareCoverRows}=await import("./album-cover-linked-queue.mjs");
+  const rows=Array.from({length:6},(_,id)=>({id,cover:null}));
+  const keepAlive=setTimeout(()=>{},100);
+  try{
+    await prepareCoverRows(rows,{signal:new AbortController().signal,inspectTimeout:10,
+      prepare:row=>row.id===0?new Promise(()=>{}):{kind:"catalog",width:512,height:512}});
+    assert.deepEqual(rows[0].cover,{kind:"unmeasured"});
+    assert.equal(rows[5].cover.width,512);
+  }finally{clearTimeout(keepAlive);}
+});
+
+test("stopping preflight interrupts outstanding work and never starts another row",async()=>{
+  const {prepareCoverRows}=await import("./album-cover-linked-queue.mjs");
+  const controller=new AbortController(),starts=[];
+  const rows=Array.from({length:9},(_,id)=>({id,cover:null}));
+  const pending=prepareCoverRows(rows,{signal:controller.signal,prepare(row){
+    starts.push(row.id);return new Promise(()=>{});
+  }});
+  controller.abort();
+  await assert.rejects(pending,{name:"AbortError"});
+  assert.deepEqual(starts,[0,1,2,3]);assert.ok(rows.every(r=>r.cover===null));
+});
