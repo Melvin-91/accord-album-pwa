@@ -113,7 +113,7 @@ test("unavailable Spotify leaves two other exact providers able to complete",asy
       assert(current());accepted.push({id,url});return true;
     }},
     read:async edition=>{
-      if(edition.provider==="spotify")throw Error("Account unavailable");
+      if(edition.provider==="spotify")throw Object.assign(Error("Account unavailable"),{coverReason:"session_missing"});
       return {id:edition.id,image:edition.provider==="tidal"?"https://resources.tidal.com/images/test/640x640.jpg":"https://static.qobuz.com/images/test.jpg"};
     },
     measure:async()=>({width:640,height:640}),current:id=>rows.find(r=>r.id===id),pausedUntil:()=>null,

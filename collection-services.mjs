@@ -370,13 +370,14 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
       guard();
       return image ? {id,image} : null;
     },
-    async searchTidalCoverAlternatives({artist,title}, {signal} = {}) {
+    async searchTidalCoverAlternatives({artist,title}, {signal,useCurrentGate=false} = {}) {
       const who=catalogNameKey(artist), what=catalogNameKey(title);
       if (!who || !what || who.length+what.length>200) throw new Error("Titolo o artista non validi.");
       const epoch=gate.epoch, revision=accountRevision(), clientId=tidalClientId();
+      const selected=useCurrentGate?gate.service:"tidal";
       const guard=()=>{
         signal?.throwIfAborted();
-        gate.assert("tidal",epoch);
+        gate.assert(selected,epoch);
         if (revision!==accountRevision() || clientId!==tidalClientId())
           throw new Error("Account cambiato: risultati scartati.");
       };
@@ -407,14 +408,16 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
       }
       return {editions,isCurrent:()=>{try{guard();return true;}catch{return false;}}};
     },
-    async resolveTidalAlbum(value) {
+    async resolveTidalAlbum(value,{useCurrentGate=false}={}) {
       const epoch = gate.epoch, revision = accountRevision(), clientId = tidalClientId();
+      const selected=useCurrentGate?gate.service:"tidal";
+      const stored=useCurrentGate?storage.getItem("accord-music-service-v1"):"tidal";
       const signal = AbortSignal.timeout(90_000);
       const guard = () => {
         signal.throwIfAborted();
-        gate.assert("tidal", epoch);
+        gate.assert(selected, epoch);
         if (revision !== accountRevision() || clientId !== tidalClientId()
-            || storage.getItem("accord-music-service-v1") !== "tidal") {
+            || storage.getItem("accord-music-service-v1") !== stored) {
           throw new Error("Account o servizio TIDAL cambiato: verifica scartata.");
         }
       };
@@ -429,7 +432,7 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
       guard();
       return result;
     },
-    async search(query, { signal: externalSignal, reference, criteria, chooseArtists, withCompleteness = false } = {}) {
+    async search(query, { signal: externalSignal, reference, criteria, chooseArtists, withCompleteness = false, renewRejectedProfile=false } = {}) {
       query = query.trim();
       if (!query || query.length > 100) throw new Error("Inserisci titolo, artista o link album (massimo 100 caratteri).");
       const requestSignal = () => {
@@ -457,8 +460,16 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
         });
       } else if (provider === "tidal") {
         const id = direct ? tidalAlbumId(query) : null;
-        const token = await tidalAuth.access(tidalClientId(), { signal });
-        const profile = await tidal.request("users/me", token, { signal }), countryCode = profile.data?.attributes?.country;
+        const configured=tidalClientId(),previous=renewRejectedProfile?tidalAuth.coverRenewableToken(configured):null;
+        let token=await tidalAuth.access(configured,{signal}),profile;
+        try{profile=await tidal.request("users/me",token,{signal});}
+        catch(error){
+          signal.throwIfAborted();gate.assert(provider,epoch);
+          if(revision!==accountRevision()||error.status!==401||error.scope!=="catalog-profile"||!previous||token!==previous)throw error;
+          token=await tidalAuth.access(configured,{signal,rejectedToken:token});
+          profile=await tidal.request("users/me",token,{signal});
+        }
+        const countryCode = profile.data?.attributes?.country;
         if (!/^[A-Z]{2}$/.test(countryCode || "")) throw new Error("Paese dell'account TIDAL non verificabile.");
         const include = "albums.artists,albums.coverArt";
         const limits = { maxPages: 12, maxItems: 500 };
