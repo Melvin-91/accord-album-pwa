@@ -1660,7 +1660,7 @@ test("the active shell contains only collection workflows and precaches its comp
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   const html = read("index.html"), app = read("collection-app.mjs"), sw = read("sw.js");
   assertAlbumEntryCached(html, sw);
-  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=29">/);
+  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=30">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/physical-collection\.css\?v=3">/);
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
   assert.match(html, /id="duplicates"/); assert.match(html, /Content-Security-Policy/);
@@ -1855,4 +1855,50 @@ test("Album Spotify edition search paginates at the development-mode limit", asy
   assert.equal(short.albums.length, 2);
   assert.equal(short.complete,true);
   assert.deepEqual(calls, [[10,0]]);
+});
+
+test("sequential edition associations in the same Album store retain other services and local history", () => {
+  const a = album("tidal:1",{url:"https://tidal.com/browse/album/1"});
+  const b = album("tidal:2",{url:"https://tidal.com/browse/album/2",name:"Second",notes:"Keep"});
+  const disk = local([a,b]), store = createCollectionStore(disk);
+  const original = JSON.parse(disk.getItem(COLLECTION_KEY));
+  store.linkEdition(a.id,"spotify",{id:"R".repeat(22),name:"Spotify edition"});
+  store.linkEdition(b.id,"spotify",{id:"S".repeat(22),name:"Second on Spotify"});
+  store.linkEdition(a.id,"qobuz",{id:"qobuz:123",name:"Same on Qobuz"});
+  store.assertCurrent();
+  const links = store.links();
+  assert.equal(links[a.id].spotify.id,"R".repeat(22));
+  assert.equal(links[a.id].qobuz.id,"qobuz:123");
+  assert.equal(links[b.id].spotify.id,"S".repeat(22));
+  assert.deepEqual(store.state.albums,createCollectionStore(disk).state.albums);
+  const persisted = JSON.parse(disk.getItem(COLLECTION_KEY));
+  assert.deepEqual(persisted.albums,original.albums);
+  assert.deepEqual(persisted.base,original.base);
+  assert.deepEqual(store.state.collectionHistory,persisted.collectionHistory);
+  assert.equal(persisted.collectionHistory.length,3);
+  assert.equal(store.pendingChanges(),2);
+});
+
+test("edition association blocks a stale or pending shared collection and rolls back a failed link write", () => {
+  const a = album(), disk = local([a]), store = createCollectionStore(disk);
+  const collection = disk.getItem(COLLECTION_KEY);
+  const edition = {id:"tidal:18",name:"Selected"};
+  disk.setItem("accord-library-sync-pending-v1","{}");
+  assert.throws(()=>store.linkEdition(a.id,"tidal",edition),/Completa la verifica/);
+  disk.removeItem("accord-library-sync-pending-v1");
+  const originalWrite = disk.setItem;
+  disk.setItem = (key,value)=>{
+    if (key==="accord-music-edition-links-v1") throw new Error("Quota exceeded");
+    return originalWrite(key,value);
+  };
+  assert.throws(()=>store.linkEdition(a.id,"tidal",edition),/Quota exceeded/);
+  assert.equal(disk.getItem(COLLECTION_KEY),collection);
+  assert.deepEqual(store.links(),{});
+  store.assertCurrent();
+  disk.setItem = originalWrite;
+  const concurrent = JSON.stringify({...JSON.parse(collection),otherTab:true});
+  disk.setItem(COLLECTION_KEY,concurrent);
+  assert.throws(()=>store.linkEdition(a.id,"tidal",edition),/Raccolta cambiata in un'altra scheda/);
+  assert.equal(disk.getItem(COLLECTION_KEY),concurrent);
+  assert.deepEqual(store.links(),{});
 });
