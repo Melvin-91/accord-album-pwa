@@ -1106,8 +1106,25 @@ function render() {
       (element.querySelector(".album-options") || element).append(controls);
     }
     element.querySelector(".qol-watch")?.remove();const tracked=(scoutLive?.rows||scoutImported?.rows||[]).filter(x=>x.priority!=="paused"&&scoutIdentity(x.artist,x.album)===scoutIdentity(album?.artist||physical?.artist,album?.name||physical?.title));if(tracked.length){const badge=node("p","Scout · "+[...new Set(tracked.map(x=>x.format==="Vinyl"?"Vinile":"CD"))].join(" + "),{class:"qol-watch muted",title:scoutLive?"Wishlist Scout verificata":"Ultimo backup Scout importato, non aggiornamento live"});(element.querySelector(".album-metadata")||element).append(badge)}
+    element.toggleAttribute("data-selectable-album", Boolean(album));
+    for (const controls of element.querySelectorAll(":scope > .card-actions, :scope > .album-options")) {
+      controls.inert = Boolean(qolMulti && album);
+    }
     let select=element.querySelector(".qol-select");
-    if(qolMulti&&album){if(!select){select=node("label","Seleziona",{class:"qol-select"});const check=node("input","",{type:"checkbox","aria-label":"Seleziona "+album.name});select.prepend(check);check.addEventListener("change",()=>{if(check.checked)qolSelection.add(id);else qolSelection.delete(id);$("qolSelected").textContent=qolSelection.size+" selezionati"});element.prepend(select)}select.querySelector("input").checked=qolSelection.has(id)}else select?.remove();
+    if (qolMulti && album) {
+      if (!select) {
+        select=node("label","Seleziona",{class:"qol-select"});
+        const check=node("input","",{type:"checkbox","aria-label":"Seleziona "+album.name});
+        select.prepend(check);
+        check.addEventListener("change",()=>setAlbumSelected(element,check.checked));
+        element.prepend(select);
+      }
+      select.querySelector("input").checked=qolSelection.has(id);
+      element.toggleAttribute("data-album-selected",qolSelection.has(id));
+    } else {
+      select?.remove();
+      element.removeAttribute("data-album-selected");
+    }
     return element;
   });
   reconcileAlbumCards($("albumList"), wanted);
@@ -1620,104 +1637,6 @@ for(const [buttonId,panelId] of [["openCollectionFilters","collectionFilters"],[
     });
   });
 }
-function mountAlbumCoverSearch() {
-  const dialog=$("collectionTools"),host=dialog?.querySelector(".suite-tool-list");
-  if (albumRecoveryProfile()||!host) return;
-  const panel=node("details","",{class:"filter-disclosure",id:"tidalCoverPreview"});
-  const query=node("input","",{type:"search",maxlength:"120",autocomplete:"off"});
-  const label=node("label","Filtra gli album della raccolta");
-  label.append(query);
-  const items=node("div","",{class:"suite-tool-list"}), results=node("div","");
-  const feedback=node("p","",{role:"status"}), photo=node("div","");
-  panel.append(node("summary","Anteprima da TIDAL"),label,items,feedback,results,photo);
-  host.append(panel);
-  const comparable=value=>String(value??"").normalize("NFKC").toLowerCase().trim();
-  let active=null, generation=0, removeImage=()=>{};
-  const clear=()=>{
-    generation++;active?.abort();active=null;removeImage();removeImage=()=>{};
-    results.replaceChildren();photo.replaceChildren();feedback.textContent="";
-  };
-  function choices() {
-    clear();items.replaceChildren();
-    if (!store||!panel.open) return;
-    const words=comparable(query.value).split(/\s+/).filter(Boolean);
-    if (!words.length) {items.append(node("p","Scrivi un titolo o artista, poi scegli un album."));return;}
-    const albums=store.state.albums.filter(a=>words.every(w=>comparable(a.artist+" "+a.name).includes(w)));
-    if (!albums.length) items.append(node("p","Nessun album nella raccolta corrisponde."));
-    for (const album of albums.slice(0,12)) {
-      const choose=node("button",album.artist+" · "+album.name,{type:"button",class:"secondary"});
-      choose.addEventListener("click",()=>void search(album));items.append(choose);
-    }
-    if (albums.length>12) items.append(node("p","Affina la ricerca per vedere gli altri album."));
-  }
-  async function search(album) {
-    clear();
-    const id=generation, controller=new AbortController();active=controller;
-    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(25000)]);
-    const current=()=>{
-      if (!panel.open||!dialog.open||id!==generation||controller.signal.aborted||albumRecoveryProfile())return false;
-      try{store.assertCurrent();}catch{return false;}
-      const live=store.state.albums.find(a=>a.id===album.id);
-      return live?.artist===album.artist&&live.name===album.name;
-    };
-    feedback.textContent="Cerco le edizioni su TIDAL…";
-    try{
-      const client=await services();
-      if (!current())return;
-      if(!client.settings("tidal").connected){feedback.textContent="Per l’anteprima collega TIDAL in Impostazioni.";return;}
-      const result=await client.searchTidalCoverAlternatives({artist:album.artist,title:album.name},{signal,useCurrentGate:true});
-      if(!current())return;
-      if(!result.isCurrent()){feedback.textContent="La ricerca è cambiata. Scegli di nuovo l’album.";return;}
-      feedback.textContent=result.editions.length?
-        "Scegli un’edizione per vedere la copertina. Non verrà salvata.":
-        "Non ho trovato copertine adatte nella risposta di TIDAL.";
-      if(result.editions.length){
-        const icon=document.querySelector('link[rel="apple-touch-icon"]');
-        if(!icon){feedback.textContent="Anteprima non disponibile.";return;}
-        const source=node("div","",{class:"tidal-cover-attribution"});
-        source.append(node("img","",{src:new URL("tidal-wide-white-rgb.png",icon.href).href,
-          alt:"TIDAL",width:"151",height:"20"}));
-        results.append(source);
-      }
-      for(const edition of result.editions){
-        const row=node("div","");
-        const button=node("button",[edition.name,edition.date,"Mostra copertina"].filter(Boolean).join(" · "),
-          {type:"button",class:"secondary"});
-        button.addEventListener("click",()=>{
-          if(!current()||!result.isCurrent()){removeImage();feedback.textContent="Raccolta o servizio cambiato. Ripeti la ricerca.";return;}
-          if(!trustedCoverUrl(edition.image)||!/^https:\/\/tidal\.com\/browse\/album\/[1-9][0-9]*$/.test(edition.url))return;
-          removeImage();photo.replaceChildren();
-          const img=node("img","",{alt:"Copertina di "+edition.name,width:"240",decoding:"async",referrerpolicy:"no-referrer"});
-          const status=node("p","Misuro la risoluzione…",{role:"status"});
-          const link=node("a","Apri l’edizione su TIDAL",{href:edition.url,target:"_blank",rel:"noopener noreferrer"});
-          img.hidden=true;
-          removeImage=()=>{img.removeAttribute("src");photo.replaceChildren();};
-          img.addEventListener("load",()=>{
-            if(!img.isConnected)return;
-            if(!current()||!result.isCurrent()){removeImage();return;}
-            const {naturalWidth:w,naturalHeight:h}=img;
-            if(!w||!h||w>2000||h>2000){removeImage();feedback.textContent="Anteprima non disponibile.";return;}
-            status.textContent=`${w} × ${h} px · ${Math.min(w,h)>=1000 ? "Alta risoluzione" : "Risoluzione standard"} · TIDAL`;
-            img.hidden=false;
-          },{once:true});
-          img.addEventListener("error",()=>{
-            if(img.isConnected){removeImage();feedback.textContent="Immagine non disponibile.";}
-          },{once:true});
-          photo.append(status,img,link);
-          img.src=edition.image;
-        });
-        row.append(button);results.append(row);
-      }
-    }catch(error){
-      if(current())feedback.textContent=/sessione|accesso|client id/i.test(error?.message)
-        ? "Il collegamento a TIDAL non è disponibile. Verificalo nelle impostazioni."
-        : "Ricerca copertine non disponibile. Nessun dato modificato.";
-    }finally{if(active===controller)active=null;}
-  }
-  panel.addEventListener("toggle",choices);
-  query.addEventListener("input",choices);
-  dialog.addEventListener("close",()=>{panel.open=false;clear();});
-}
 function mountLinkedCoverSearch() {
   const button=$("qolFindCovers"),feedback=$("qolCoverFeedback");
   if(!button||!feedback||albumRecoveryProfile())return;
@@ -1970,11 +1889,10 @@ function mountLinkedCoverSearch() {
 }
 mountLinkedCoverSearch();
 mountCollectionAssociationTools();
-mountAlbumCoverSearch();
 
 $("resetCollectionFilters").addEventListener("click",clearCollectionFilters);
 for(const btn of document.querySelectorAll("[data-collection-view]"))btn.addEventListener("click",()=>{$("qolView").value=btn.dataset.collectionView;$("qolView").dispatchEvent(new Event("change"));});
-for(const id of ["qolStats","qolPick","qolQueue","qolMulti","openQuickReview"])$(id).addEventListener("click",()=>{if($("collectionTools").open)$("collectionTools").close()},true);
+for(const id of ["qolStats","qolPick","qolQueue","openQuickReview"])$(id).addEventListener("click",()=>{if($("collectionTools").open)$("collectionTools").close()},true);
 
 const qolFields=["search","statusFilter","genreFilter","formatFilter","metadataFilter","durationFilter","favoritesFilter","qolSort","qolView"];
 function qolApplyView(view){for(const id of qolFields){if(id==="metadataFilter"||id==="durationFilter")$(id).value="";if(!(id in view))continue;const el=$(id);if(el.type==="checkbox")el.checked=!!view[id];else if(el.tagName!=="SELECT"||[...el.options].some(o=>o.value===view[id]))el.value=view[id]}qolReverse=!!view.reverse;$("qolReverse").setAttribute("aria-pressed",String(qolReverse));visibleLimit=40;revealedAlbum=null;revealOrigin=null;render()}
@@ -1990,8 +1908,87 @@ $("qolDelete").addEventListener("click",async()=>{const value=$("qolSaved").valu
 const legacyAppearance={...store?.state.preferences,theme:qolRead("theme","copper")};
 const mountSuiteAppearance=()=>mountAppearance($("suiteAppearance"),{storage:localStorage,legacy:legacyAppearance,onChange:p=>qolWrite("theme",p.theme)});
 mountSuiteAppearance();
-$("qolMulti").addEventListener("click",()=>{qolMulti=!qolMulti;qolSelection.clear();$("qolMulti").setAttribute("aria-pressed",String(qolMulti));$("qolBulk").hidden=!qolMulti;if(qolMulti&&$("collectionTools").open)$("collectionTools").close();render()});
-$("qolClear").addEventListener("click",()=>{qolMulti=false;qolSelection.clear();$("qolBulk").hidden=true;$("qolMulti").setAttribute("aria-pressed","false");render()});
+function setAlbumSelected(card, selected) {
+  const id=card.dataset.id;
+  if (selected) qolSelection.add(id);
+  else qolSelection.delete(id);
+  card.toggleAttribute("data-album-selected",selected);
+  const check=card.querySelector(".qol-select input");
+  if (check) check.checked=selected;
+  $("qolSelected").textContent=qolSelection.size+" selezionati";
+}
+function setAlbumSelectionMode(enabled, first=null) {
+  qolMulti=enabled;
+  qolSelection.clear();
+  if (first) qolSelection.add(first.dataset.id);
+  $("qolMulti").setAttribute("aria-pressed",String(enabled));
+  $("qolBulk").hidden=!enabled;
+  render();
+}
+$("qolMulti").addEventListener("click",()=>setAlbumSelectionMode(!qolMulti));
+$("qolClear").addEventListener("click",()=>{
+  setAlbumSelectionMode(false);
+  if (!document.querySelector("dialog[open]")) $("qolMulti").focus({preventScroll:true});
+});
+const collectionCards=$("albumList");
+const cardControl="button, a, input, select, textarea, label, summary, [contenteditable]";
+let albumHold=null, ignoredCardClick=null;
+function cancelAlbumHold() {
+  if (albumHold) ignoredCardClick=albumHold.card;
+  albumHold=null;
+}
+collectionCards.addEventListener("pointerdown",event=>{
+  ignoredCardClick=null;
+  albumHold=null;
+  const card=event.target.closest("[data-selectable-album]");
+  if (qolMulti||busy||!card||event.button!==0||!event.isPrimary||event.target.closest(cardControl)) return;
+  albumHold={card,id:event.pointerId,x:event.clientX,y:event.clientY,start:event.timeStamp};
+});
+window.addEventListener("pointermove",event=>{
+  if (albumHold?.id===event.pointerId && Math.hypot(event.clientX-albumHold.x,event.clientY-albumHold.y)>10) cancelAlbumHold();
+},{passive:true});
+window.addEventListener("pointercancel",event=>{
+  if (albumHold?.id===event.pointerId) cancelAlbumHold();
+},{passive:true});
+window.addEventListener("scroll",cancelAlbumHold,{capture:true,passive:true});
+window.addEventListener("pointerup",event=>{
+  const hold=albumHold;
+  if (hold?.id!==event.pointerId) return;
+  albumHold=null;
+  if (busy||qolMulti||event.timeStamp-hold.start<500||
+      Math.hypot(event.clientX-hold.x,event.clientY-hold.y)>10||
+      document.elementFromPoint(event.clientX,event.clientY)?.closest("[data-selectable-album]")!==hold.card) return;
+  ignoredCardClick=hold.card;
+  const artwork=hold.card.querySelector(".artwork");
+  const top=artwork?.getBoundingClientRect().top;
+  setAlbumSelectionMode(true,hold.card);
+  // Opening the bulk controls above the list must not throw the tapped cover off-screen.
+  if (artwork?.isConnected && Number.isFinite(top)) {
+    const shift=artwork.getBoundingClientRect().top-top;
+    if (Math.abs(shift)>1) window.scrollBy({top:shift,behavior:"instant"});
+  }
+});
+collectionCards.addEventListener("contextmenu",event=>{
+  if (event.pointerType==="touch" && event.target.closest("[data-selectable-album]") && !event.target.closest(cardControl)) event.preventDefault();
+});
+collectionCards.addEventListener("click",event=>{
+  const card=event.target.closest(".album-card");
+  if (!card) return;
+  if (event.detail>0 && ignoredCardClick===card) {
+    ignoredCardClick=null;
+    event.preventDefault();event.stopPropagation();return;
+  }
+  if (qolMulti && card.hasAttribute("data-selectable-album")) {
+    if (event.target.closest(".qol-select")) return;
+    event.preventDefault();event.stopPropagation();
+    setAlbumSelected(card,!qolSelection.has(card.dataset.id));
+  } else if (!event.target.closest(cardControl)) card.querySelector(".album-options > summary")?.click();
+},true);
+$("collection").addEventListener("keydown",event=>{
+  if (event.key==="Escape" && qolMulti && !document.querySelector("dialog[open]") && event.target!==$("search")) {
+    event.preventDefault();$("qolClear").click();
+  }
+});
 function bulkStatusDetails(ids, status) {
   const { visible } = collectionRows(store.state.albums, store.state.physical, collectionFilters());
   const preview = statusSelectionPreview(store.state.albums, ids, visible.map(row => row.id), status);
@@ -2815,15 +2812,18 @@ async function chooseSupportAlbum(support, previous = null) {
 const inbox = $("transferInbox");
 const pendingNotice = $("pendingTransfersNotice");
 pendingNotice.addEventListener("click",()=>{if(!$("collectionTools").open)$("collectionTools").showModal();inbox.open=true;inbox.querySelector("summary")?.focus();});
- inbox.setAttribute("aria-busy","false");
+$("collectionTools").addEventListener("close",()=>{inbox.open=false;if(pendingNotice.hidden)inbox.hidden=true;});
+inbox.setAttribute("aria-busy","false");
 async function refreshInbox(manual = false) {
   const dialogs = [...document.querySelectorAll("dialog[open]")];
   if (inboxBusy || busy || document.hidden || !navigator.onLine || dialogs.some(d=>d!==$("collectionTools")) || (dialogs.length && !manual)) return;
+  if (albumRecoveryProfile() || !localStorage.getItem("accord-album-token")) {
+    inbox.hidden=true;inbox.open=false;pendingNotice.hidden=true;return;
+  }
   inboxBusy = true;
   inbox.setAttribute("aria-busy","true");
   const previousRetry=inbox.querySelector(".suite-transfer-refresh");if(previousRetry)previousRetry.disabled=true;
   try {
-    if (albumRecoveryProfile()) return;
     let rows = await pendingTransfers();
     // Recheck after the asynchronous read: a modal may have opened meanwhile.
     const openDialogs=[...document.querySelectorAll("dialog[open]")];
@@ -2843,8 +2843,9 @@ async function refreshInbox(manual = false) {
       }catch(e){autoFailed=true;report("Operazione Scout in attesa di sincronizzazione: "+e.message,true)}
     }
     pendingNotice.hidden = rows.length === 0;
-    pendingNotice.textContent = rows.length + (rows.length === 1 ? " acquisto da sincronizzare da Scout" : " acquisti da sincronizzare da Scout");
-    inbox.replaceChildren(node("summary","Da importare da Scout ("+rows.length+")"));
+    pendingNotice.textContent = rows.length + (rows.length === 1 ? " acquisto Scout da verificare" : " acquisti Scout da verificare");
+    inbox.hidden = rows.length === 0 && !inbox.open;
+    inbox.replaceChildren(node("summary","Acquisti da Scout ("+rows.length+")"));
     if (!rows.length) inbox.append(node("p","Nessun trasferimento in attesa.",{class:"empty-state"}));
     for(const row of rows){
       if(automaticDeferred&&(row.automatic||row.cancelled===true)){
@@ -2888,7 +2889,9 @@ async function refreshInbox(manual = false) {
   } catch(e) {
     const status=node("p");suiteFeedback(status,"Impossibile aggiornare i trasferimenti. Riprova.","error");
     const details=node("details","",{class:"filter-disclosure suite-transfer-details"});details.append(node("summary","Dettagli tecnici"),node("p",e.message));
-    inbox.replaceChildren(node("summary","Da importare da Scout"),status,details);
+    inbox.hidden=false;
+    pendingNotice.hidden=false;pendingNotice.textContent="Acquisti Scout: verifica sincronizzazione";
+    inbox.replaceChildren(node("summary","Acquisti da Scout"),status,details);
   }
   finally {
     const retry = node("button","Aggiorna elenco",{type:"button",class:"secondary suite-transfer-refresh"}); retry.onclick=()=>void refreshInbox(true);
