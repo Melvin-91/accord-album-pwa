@@ -1,4 +1,4 @@
-import { createLinkedCoverBatch, prepareCoverRows } from "./album-cover-linked-queue.mjs?v=7";
+import { createLinkedCoverBatch, prepareCoverRows, matchCoverTargetList } from "./album-cover-linked-queue.mjs?v=8";
 import { catalogEditions, preferredCatalog, PREFERRED_CATALOG_KEY, CATALOGS, createEditionAvailability } from "./album-catalog-priority.mjs?v=1";
 import { linkedCoverPrecheck } from "./album-cover-linked.mjs?v=2";
 import { abortable } from "./service-requests.mjs?v=4";
@@ -150,7 +150,7 @@ function report(message, error = false, state = error ? "error" : "info") {
   }
 }
 async function services() {
-  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=33")
+  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=34")
     .then(({ createCollectionServices }) => createCollectionServices({
       storage: localStorage, session: sessionStorage, pageUrl: location.href }));
   return servicesPromise;
@@ -1639,7 +1639,7 @@ for(const [buttonId,panelId] of [["openCollectionFilters","collectionFilters"],[
 }
 function mountLinkedCoverSearch() {
   const button=$("qolFindCovers"),feedback=$("qolCoverFeedback");
-  if(!button||!feedback||albumRecoveryProfile())return;
+  if(!button||!feedback||albumRecoveryProfile()){if($("qolCoverSelected"))$("qolCoverSelected").hidden=true;return;}
   button.hidden=false;
   const status=node("p","",{role:"status"});
   const progress=node("p","");
@@ -1650,8 +1650,11 @@ function mountLinkedCoverSearch() {
   report.hidden=true;
   const reportSummary=node("summary","Dettaglio copertine");
   const groups=node("div");
-  report.append(reportSummary,groups);
+  const retry=node("button","Riprova album rimasti",{type:"button",class:"secondary","data-command-icon":"retry"});
+  retry.hidden=true;
+  report.append(reportSummary,groups,retry);
   feedback.append(status,progress,cancel,report);
+  let retryIds=[];
   let liveRun;
   cancel.addEventListener("click",()=>{
     if(!liveRun||liveRun.signal.aborted)return;
@@ -1677,6 +1680,7 @@ function mountLinkedCoverSearch() {
   function renderCoverReport(rows,outcomes){
     const labels=["Aggiornate","Già a posto o mantenute","Ancora da verificare"];
     const buckets=[[],[],[]];
+    retryIds=[];
     for(const row of rows){
       const {status:outcome,service,reason}=outcomes.get(row.id)??{status:"interrupted"};
       const name=[row.artist,row.title].filter(Boolean).join(" · ")||"Album senza titolo";
@@ -1686,6 +1690,7 @@ function mountLinkedCoverSearch() {
       const failure={access:"Accesso non riuscito",session_missing:"Collega Spotify nelle impostazioni",session_mismatch:"Ricollega Spotify nelle impostazioni",renewal_rejected:"Spotify ha rifiutato il rinnovo: ricollegalo nelle impostazioni",renewal_unavailable:"Spotify non ha completato il rinnovo: riprova più tardi",refused:"Accesso al catalogo rifiutato",edition_refused:"Il catalogo non ha consentito il controllo di questa edizione",timeout:"Il catalogo non ha risposto in tempo",temporarily_unavailable:"Errore temporaneo su questa edizione"};
       const why=outcome==="provider_failed"?(failure[reason]??"Errore durante il controllo: causa non identificata"):
         outcome==="not_checked"&&failure[reason]?"Catalogo in pausa: "+failure[reason]:(reasons[outcome]??"Esito non verificato");
+      retryIds.push(row.id);
       buckets[2].push(name+": "+why+(service?" ("+service+")":""));
     }
     groups.replaceChildren(...buckets.map((entries,index)=>{
@@ -1695,6 +1700,7 @@ function mountLinkedCoverSearch() {
       return section;
     }));
     report.hidden=false;
+    retry.hidden=!retryIds.length;
     reportSummary.textContent=labels[2]+": "+buckets[2].length+" · Dettaglio copertine";
     return buckets.map(entries=>entries.length);
   }
@@ -1755,8 +1761,9 @@ function mountLinkedCoverSearch() {
     const checked=await coverImage(source,signal);
     return checked?{width:checked.naturalWidth,height:checked.naturalHeight}:null;
   };
+  let coverReadScope=null;
   const batch=createLinkedCoverBatch({cache:covers,measure,current,
-    read:async(edition,options)=>(await services()).linkedCatalogCover(edition,options),
+    read:async(edition,options)=>(await services()).linkedCatalogCover(edition,{...options,coverReadScope}),
     pausedUntil:row=>{
       const key=[
         ["https://open.spotify.com/","accord-spotify-rate-limit-until-v1"],
@@ -1788,19 +1795,24 @@ function mountLinkedCoverSearch() {
     }
     return knownUrl||old?{kind:"unmeasured"}:null;
   };
-  button.addEventListener("click",async()=>{
-    if(!store||liveRun||button.disabled||collectionAssociationOpen)return;
+  const selectedButton=$("qolCoverSelected");
+  const scan=async(ids=null)=>{
+    if(!store||busy||liveRun||button.disabled||collectionAssociationOpen)return;
+    const requested=ids===null?null:new Set(ids);
+    if(requested&&!requested.size)return;
     if(navigator.onLine===false){status.textContent="Nessuna connessione. Le copertine attuali restano.";return;}
     const controller=new AbortController();liveRun=controller;coverScanInProgress=true;
+    coverReadScope={targeted:requested!==null};
+    selectedButton.disabled=true;
     status.textContent="Controllo le copertine attuali.";button.disabled=true;
     feedback.hidden=false;progress.hidden=false;
     cancel.hidden=false;cancel.disabled=false;
-    groups.replaceChildren();report.open=false;report.hidden=true;
+    groups.replaceChildren();report.open=false;report.hidden=true;retry.hidden=true;retryIds=[];
     const personalCovers=readPersonalCovers(localStorage);
     let links={};
     try{links=JSON.parse(localStorage.getItem(EDITION_LINKS_KEY)||"{}");}catch{}
     const provider=coverService();
-    let rows=store.state.albums.map(album=>rowFor(album,personalCovers,provider,links));
+    const rows=store.state.albums.filter(album=>!requested||requested.has(album.id)).map(album=>rowFor(album,personalCovers,provider,links));
     const loaded=new Map([...document.querySelectorAll(".album-card .artwork img[data-id]")]
       .map(image=>[image.dataset.id,image]));
     const outcomes=new Map();
@@ -1882,10 +1894,43 @@ function mountLinkedCoverSearch() {
     finally{if(liveRun===controller){
       editionAvailability.flush();
       if(controller.signal.aborted)render();
-      liveRun=null;coverScanInProgress=false;button.disabled=false;cancel.hidden=true;progress.hidden=true;
+      coverReadScope=null;liveRun=null;coverScanInProgress=false;
+      button.disabled=false;selectedButton.disabled=false;cancel.hidden=true;progress.hidden=true;clearUpdateWait();
     }}
+  };
+  button.addEventListener("click",()=>void scan());
+  retry.addEventListener("click",()=>void scan([...retryIds]));
+  selectedButton.addEventListener("click",async()=>{
+    if(!qolMulti||!store||busy||liveRun||collectionAssociationOpen||$("choiceDialog").open)return;
+    if(navigator.onLine===false){suiteFeedback($("feedback"),"Nessuna connessione. Le copertine attuali restano.","error");return;}
+    let ids=[...qolSelection];
+    if(!ids.length){
+      const label=node("label","Elenco album");
+      const input=node("textarea","",{rows:"6",maxlength:"25000",placeholder:"Artista · Titolo",autocomplete:"off",autocapitalize:"off"});
+      const counts=node("p","",{role:"status",class:"muted"});
+      label.append(input);
+      const review=()=>{
+        const result=matchCoverTargetList(input.value,store.state.albums);
+        ids=result.ids;
+        counts.textContent=result.tooLong?"L’elenco può contenere fino a 100 righe.":
+          ids.length+" album riconosciuti"+(result.unmatched?" · "+result.unmatched+" non trovati":"")+
+          (result.ambiguous?" · "+result.ambiguous+" da scegliere a mano":"")+".";
+        return ids.length>0;
+      };
+      input.addEventListener("input",review);
+      const action=await choice("Cerca copertine da un elenco",[
+        node("p","Incolla un album per riga: Artista · Titolo. Cerco solo le corrispondenze esatte."),
+        label,counts
+      ],[["cancel","Annulla"],["scan","Cerca"]],review);
+      input.value="";
+      if(action!=="scan"){selectedButton.focus();return;}
+    }
+    if(!qolMulti||!ids.length||busy||liveRun||collectionAssociationOpen)return;
+    setAlbumSelectionMode(false);
+    if(!$("collectionTools").open)$("collectionTools").showModal();
+    void scan(ids);
   });
-  window.addEventListener("pagehide",()=>liveRun?.abort(),{once:true});
+  window.addEventListener("pagehide",()=>liveRun?.abort());
 }
 mountLinkedCoverSearch();
 mountCollectionAssociationTools();
@@ -2948,7 +2993,7 @@ if (callback.searchParams.has("code") || callback.searchParams.has("error")) {
   });
 }
 function updateBlocked(){
- return busy || suiteSyncBusy || inboxBusy || supportActionPending || Boolean(document.querySelector("dialog[open]:not(.suite-update-dialog)"));
+ return busy || suiteSyncBusy || inboxBusy || supportActionPending || coverScanInProgress || Boolean(document.querySelector("dialog[open]:not(.suite-update-dialog)"));
 }
 function clearUpdateWait(){
  const feedback=$("feedback");

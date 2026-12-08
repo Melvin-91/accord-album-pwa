@@ -1,6 +1,6 @@
 import { createSpotifyJsonReader, createSpotifyTransport, spotifyAlbumSearchRecords, spotifyRedirectUriForPage } from "./core.mjs?v=54";
 import { createMusicServiceGate, createTidalAuth, createTidalTransport, tidalAlbumRecords, tidalAlbumArtwork,
-  tidalAlbumId, tidalResources } from "./tidal.mjs?v=21";
+  tidalAlbumId, tidalResources } from "./tidal.mjs?v=22";
 import { createQobuzClient, qobuzAlbumId, qobuzCredentials, qobuzCoverUrl } from "./qobuz.mjs?v=13";
 import { abortable } from "./service-requests.mjs?v=4";
 import { catalogTarget, readAlbumDuration } from "./music-completion.mjs?v=7";
@@ -262,7 +262,7 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
         client_id: clientId, code_verifier: verifier, redirect_uri: redirect }), clientId, revision);
       return true;
     },
-    async linkedCatalogCover(edition, { signal: externalSignal, checkOnly = false, onPhase = () => {} } = {}) {
+    async linkedCatalogCover(edition, { signal: externalSignal, checkOnly = false, onPhase = () => {}, coverReadScope = null } = {}) {
       const expected = {
         spotify: /^[A-Za-z0-9]{22}$/, tidal: /^tidal:[1-9][0-9]{0,31}$/,
         qobuz: /^qobuz:[A-Za-z0-9]{1,120}$/,
@@ -337,14 +337,43 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
         });
         const readExact = async (token) => {
           guard();
-          onPhase("profile");
-          const profile = await transport.request("users/me", token, { signal });
-          guard();
-          const countryCode = profile.data?.attributes?.country;
-          if (!/^[A-Z]{2}$/.test(countryCode || "")) return null;
+          const memo = !checkOnly && coverReadScope?.tidalProfile;
+          let countryCode = memo && memo.clientId===configured && memo.revision===revision && memo.token===token ? memo.country : null;
+          if (!countryCode) {
+            onPhase("profile");
+            const profile = await transport.request("users/me", token, { signal });
+            guard();
+            countryCode = profile.data?.attributes?.country;
+            if (!/^[A-Z]{2}$/.test(countryCode || "")) return null;
+            if (!checkOnly&&coverReadScope)coverReadScope.tidalProfile={clientId:configured,revision,token,country:countryCode};
+          }
           const params = new URLSearchParams({"filter[id]":id.slice(6),countryCode,include:"artists,coverArt"});
           onPhase("album");
-          return transport.request("albums?"+params,token,{signal,beforeRead:guard});
+          const exact = await transport.request("albums?"+params,token,{signal,beforeRead:guard});
+          guard();
+          const rows=Array.isArray(exact?.data)?exact.data:exact?.data?[exact.data]:[];
+          if(checkOnly||coverReadScope?.targeted!==true||rows.length!==1||rows[0]?.type!=="albums"||rows[0]?.id!==id.slice(6)
+             ||tidalAlbumArtwork([exact],{preview:true}).has(id))return exact;
+          const data=rows[0].relationships?.coverArt?.data;
+          const refs=Array.isArray(data)?data:data?[data]:[];
+          // Follow only one explicit artwork reference declared by the exact release.
+          // No guessed URL, different edition, or extra GET for known small images.
+          const ref=refs.length===1&&refs[0];
+          if(ref?.type!=="artworks"||typeof ref.id!=="string"||!(/^[A-Za-z0-9][A-Za-z0-9-]{0,95}$/.test(ref.id)))return exact;
+          const included=Array.isArray(exact.included)?exact.included:[];
+          if(included.some(x=>x.type==="artworks"&&x.id===ref.id&&Array.isArray(x.attributes?.files)))return exact;
+          onPhase("artwork");
+          try{
+            const art=await transport.request("artworks/"+ref.id+"?"+new URLSearchParams({countryCode}),token,{signal,beforeRead:guard});
+            guard();
+            if(art?.data?.type==="artworks"&&art.data.id===ref.id){
+              return {...exact,included:[...included.filter(x=>x.type!=="artworks"||x.id!==ref.id),art.data]};
+            }
+          }catch(error){
+            guard();
+            if(![400,403,404].includes(error?.status))throw error;
+          }
+          return exact;
         };
         onPhase("access");
         const token=await access();

@@ -87,3 +87,13 @@ test("one exact-album 5xx leaves later editions runnable, two consecutive 5xx st
   assert.deepEqual(reads,rows.slice(0,4).map(r=>r.id));
   assert.deepEqual(outcomes,["provider_failed","updated","provider_failed","provider_failed","not_checked","not_checked"]);
 });
+
+test("the pasted cover list uses only exact local identities and refuses ambiguous editions",async()=>{
+ const {matchCoverTargetList}=await import("./album-cover-linked-queue.mjs");
+ const albums=[{id:"one",artist:"Artista X",name:"Prima edizione"},
+  {id:"two",artist:"Artista Y",name:"「秋」"},{id:"two-2",artist:"Artista Y",name:"「秋」"},
+  {id:"three",artist:"ALFA",name:"Disco – Live"},{id:"other",artist:"Alfa",name:"Disco"}];
+ const r=matchCoverTargetList(" ARTISTA X ·  Prima edizione\nArtista X · Prima edizione\nArtista Y · 「秋」\nALFA · Disco – Live\nALFA · Disco – Reissue\nnessun separatore",albums);
+ assert.deepEqual(r,{ids:["one","three"],unmatched:2,ambiguous:1,tooLong:false});
+ assert.equal(matchCoverTargetList(Array(101).fill("ALFA · Disco").join("\n"),albums).tooLong,true);
+});

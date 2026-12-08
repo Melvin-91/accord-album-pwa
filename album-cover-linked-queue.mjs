@@ -147,3 +147,32 @@ export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,n
   }
   return {run};
 }
+
+
+// Optional pasted list for a report from an earlier version (which was not stored).
+// Local exact matches only. Reprints with identical labels stay manual.
+export function matchCoverTargetList(text, albums) {
+  const clean=value=>String(value??"").normalize("NFKC").trim().replace(/\s+/gu," ").toLowerCase();
+  const key=(a,b)=>JSON.stringify([clean(a),clean(b)]);
+  const rows=String(text??"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(rows.length>100||String(text??"").length>25000)return {ids:[],unmatched:0,ambiguous:0,tooLong:true};
+  const index=new Map(),ids=new Set(),seen=new Set();
+  for(const a of albums){
+    if(!a?.id||!a.artist||!a.name)continue;
+    const k=key(a.artist,a.name),matches=index.get(k)??new Set();
+    matches.add(a.id);index.set(k,matches);
+  }
+  let unmatched=0,ambiguous=0;
+  for(const row of rows){
+    const fields=row.split(/\s+[·—]\s+/u);
+    if(fields.length!==2||fields.some(value=>!clean(value))){unmatched++;continue;}
+    const k=key(...fields);
+    if(seen.has(k))continue;
+    seen.add(k);
+    const matches=index.get(k);
+    if(!matches)unmatched++;
+    else if(matches.size!==1)ambiguous++;
+    else ids.add([...matches][0]);
+  }
+  return {ids:[...ids],unmatched,ambiguous,tooLong:false};
+}
