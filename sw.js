@@ -1,4 +1,4 @@
-const CACHE = "accord-album-pwa-v6.6.8";
+const CACHE = "accord-album-pwa-v6.6.9";
 const FILES = [
   "./",
   "./index.html",
@@ -14,10 +14,10 @@ const FILES = [
   "./unified-library.mjs?v=1",
   "./core.mjs?v=54",
   "./core.mjs?v=51",
-  "./collection-app.mjs?v=102",
+  "./collection-app.mjs?v=103",
   "./collection-store.mjs",
   "./album-cover-linked.mjs",
-  "./album-cover-linked-queue.mjs?v=2",
+  "./album-cover-linked-queue.mjs?v=3",
   "./assets/spotify-full-white.svg",
   "./album-music-backup.mjs?v=1",
   "./album-cover-reference.mjs?v=1",
@@ -46,7 +46,7 @@ const FILES = [
   "./collection-services.mjs?v=26",
   "./collection-services.mjs?v=27",
   "./collection-services.mjs?v=28",
-  "./collection-services.mjs?v=29",
+  "./collection-services.mjs?v=31",
   "./edition-comparison.mjs?v=5",
   "./music-suggestion-filters.mjs?v=4",
   "./music-suggestion-recipes.mjs?v=2",

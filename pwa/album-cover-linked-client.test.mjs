@@ -290,3 +290,55 @@ test("Spotify distinguishes an explicitly rejected session refresh without leaki
     e=>e.coverReason==="renewal_rejected"&&!e.message.includes("not for display"));
   assert.equal(calls.length,1);
 });
+
+test("linked Spotify reuses a correctly bound active session with an old same-origin callback",async()=>{
+  const {service,calls,disk}=setup("tidal",u=>{
+    assert.equal(u.pathname,"/v1/albums/"+sid);
+    return {id:sid,images:[{width:640,height:640,url:"https://i.scdn.co/image/big"}]};
+  });
+  disk.setItem("accord-spotify-redirect-uri","https://example.test/");
+  assert.deepEqual(await service.linkedCatalogCover({provider:"spotify",id:sid}),{id:sid,image:"https://i.scdn.co/image/big"});
+  assert.throws(()=>service.settings("spotify"),/Redirect Spotify diverso/);
+  assert.equal(service.provider,"tidal");
+  assert.equal(calls.length,1);
+});
+
+test("linked Spotify refresh sends no callback and still enforces the bound client",async()=>{
+  const {service,calls,disk}=setup("tidal",(u,options)=>{
+    if(u.pathname==="/api/token"){
+      assert.equal(options.body.get("grant_type"),"refresh_token");
+      assert.equal(options.body.get("client_id"),"test-client");
+      assert.equal(options.body.has("redirect_uri"),false);
+      return {access_token:"new-fixture-access",expires_in:3600};
+    }
+    assert.equal(u.pathname,"/v1/albums/"+sid);
+    return {id:sid,images:[{width:640,height:640,url:"https://i.scdn.co/image/big"}]};
+  });
+  disk.setItem("accord-spotify-redirect-uri","https://example.test/");
+  disk.setItem("accord-spotify-token-expires","1");
+  disk.setItem("accord-spotify-refresh-token","fixture-refresh");
+  disk.setItem("accord-spotify-token-client-id","other-fixture-client");
+  await assert.rejects(service.linkedCatalogCover({provider:"spotify",id:sid}),/Client ID Spotify cambiato/);
+  assert.equal(calls.length,0);
+  disk.setItem("accord-spotify-token-client-id","test-client");
+  assert.deepEqual(await service.linkedCatalogCover({provider:"spotify",id:sid}),{id:sid,image:"https://i.scdn.co/image/big"});
+  assert.equal(calls.length,2);
+});
+
+test("Linked Spotify distinguishes missing access, changed client and a failed renewal",async()=>{
+  for(const [fixture,reason] of [
+    ["missing","session_missing"],["client","session_mismatch"],["busy","renewal_unavailable"],
+  ]){
+    const {service,calls,disk}=setup("tidal",u=>{
+      assert.equal(u.pathname,"/api/token");
+      return new Response("raw private error should never be shown",{status:503});
+    });
+    disk.setItem("accord-spotify-token-expires","1");
+    if(fixture==="client")disk.setItem("accord-spotify-token-client-id","other");
+    if(fixture==="busy")disk.setItem("accord-spotify-refresh-token","fixture-refresh");
+    await assert.rejects(service.linkedCatalogCover({provider:"spotify",id:sid}),
+      e=>e.coverReason===reason&&!e.message.includes("raw private error"));
+    assert.equal(calls.length,fixture==="busy"?1:0);
+    assert.equal(service.provider,"tidal");
+  }
+});

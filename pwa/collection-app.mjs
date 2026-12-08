@@ -1,5 +1,4 @@
-import { inspectLinkedCovers } from "./album-cover-linked.mjs";
-import { createLinkedCoverBatch } from "./album-cover-linked-queue.mjs?v=2";
+import { createLinkedCoverBatch } from "./album-cover-linked-queue.mjs?v=3";
 import { RECOVERY_KEY, MAX_BACKUP_BYTES, openAlbumRecoveryStorage, recoveryDestination, exportAlbumMusic, inspectAlbumMusic, backupCounts, restoreAlbumMusic } from "./album-music-backup.mjs?v=1";
 import {suiteFeedback,suiteSyncState,suiteConfirm,suiteInformation,installSuiteUpdate} from "./suite-interactions.mjs?v=2";
 import {readAppearance,applyAppearance,mountAppearance} from "./suite-accessibility.mjs?v=1";
@@ -134,7 +133,7 @@ function report(message, error = false, state = error ? "error" : "info") {
   }
 }
 async function services() {
-  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=29")
+  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=31")
     .then(({ createCollectionServices }) => createCollectionServices({
       storage: localStorage, session: sessionStorage, pageUrl: location.href }));
   return servicesPromise;
@@ -1653,40 +1652,7 @@ function mountLinkedCoverSearch() {
   const groups=node("div");
   report.append(reportSummary,groups);
   host.prepend(button,status,report);
-  let liveRun,probe;
-  button.disabled=true; // Preview only: no batch can run in this build.
-  status.textContent="Scansione completa disattivata in questa prova.";
-  const check=node("button","Verifica solo Spotify e TIDAL",{type:"button",class:"secondary","data-command-icon":"album"});
-  const checkStatus=node("p","",{role:"status"});
-  report.after(check,checkStatus);
-  check.addEventListener("click",async()=>{
-    if(!store||liveRun||probe)return;
-    const controller=new AbortController();probe=controller;
-    check.disabled=true;
-    checkStatus.textContent="Controllo di un album per servizio. Nessuna copertina verrà salvata.";
-    try{
-      const rows=store.state.albums.map(album=>({id:album.id,link:album.url,title:album.name}));
-      const outcomes=await inspectLinkedCovers(rows,{signal:controller.signal,measure,
-        read:async(edition,options)=>(await services()).linkedCatalogCover(edition,options)});
-      const list=node("ul");
-      const phases={access:"collegamento",album:"edizione",profile:"profilo",image:"immagine",renewal:"rinnovo"};
-      for(const row of outcomes){
-        const provider=row.provider==="spotify"?"Spotify":"TIDAL";
-        const detail=row.status==="ok"?row.width+" × "+row.height+" px":
-          row.status==="unlinked"?"nessuna edizione collegata":
-          row.status==="renewal_rejected"?"rinnovo rifiutato":
-          row.status==="timeout"?"tempo scaduto":
-          row.status==="no_cover"?"nessuna copertina verificata":
-          "controllo non riuscito";
-        const where=row.status==="ok"||row.status==="unlinked"?"":" ("+(phases[row.phase]??"catalogo")+(row.code?", "+row.code:"")+")";
-        list.append(node("li",provider+(row.title?" · "+row.title:"")+": "+detail+where));
-      }
-      checkStatus.replaceChildren(document.createTextNode("Verifica conclusa. Nessuna copertina salvata."));
-      checkStatus.after(list);
-    }catch{if(!controller.signal.aborted)checkStatus.textContent="Verifica interrotta. Nessuna copertina salvata.";}
-
-  });
-  window.addEventListener("pagehide",()=>probe?.abort(),{once:true});
+  let liveRun;
   const reasons={
     unknown_link:"Collegamento all’edizione non riconosciuto",
     unmeasured:"Qualità della copertina attuale non verificata",
@@ -1711,7 +1677,7 @@ function mountLinkedCoverSearch() {
       if(outcome==="updated"){buckets[0].push(name+(service?" ("+service+")":""));continue;}
       const kept={personal:"Copertina personale",adequate:"Già nitida",previous:"Aggiornata in una ricerca precedente"};
       if(Object.hasOwn(kept,outcome)){buckets[1].push(name+": "+kept[outcome]);continue;}
-      const failure={access:"Accesso non riuscito",renewal_rejected:"Il catalogo ha rifiutato il rinnovo dell’accesso",refused:"Richiesta rifiutata dal catalogo",timeout:"Il catalogo non ha risposto in tempo",temporarily_unavailable:"Errore temporaneo su questa edizione"};
+      const failure={access:"Accesso non riuscito",session_missing:"Collega Spotify nelle impostazioni",session_mismatch:"Ricollega Spotify nelle impostazioni",renewal_rejected:"Spotify ha rifiutato il rinnovo: ricollegalo nelle impostazioni",renewal_unavailable:"Spotify non ha completato il rinnovo: riprova più tardi",refused:"Richiesta rifiutata dal catalogo",timeout:"Il catalogo non ha risposto in tempo",temporarily_unavailable:"Errore temporaneo su questa edizione"};
       const why=outcome==="provider_failed"?(failure[reason]??"Errore durante il controllo: causa non identificata"):
         (reasons[outcome]??"Esito non verificato");
       buckets[2].push(name+": "+why+(service?" ("+service+")":""));
