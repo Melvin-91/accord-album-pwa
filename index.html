@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#15191e">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com https://resources.tidal.com https://static.qobuz.com; connect-src 'self' https://api.github.com https://api.spotify.com https://accounts.spotify.com https://openapi.tidal.com https://auth.tidal.com https://www.qobuz.com; frame-src https://embed.tidal.com; object-src 'none'; base-uri 'none'; form-action 'self'">
-  <title>Accord Album v6.6.11 · La mia raccolta</title>
+  <title>Accord Album v6.6.12 · La mia raccolta</title>
   <meta name="application-name" content="Accord Album"><meta name="apple-mobile-web-app-title" content="Accord Album">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/accord-180.png?brand=album-658-brand">
   <link rel="icon" href="./assets/accord-192.png?brand=album-658-brand">
   <link rel="manifest" href="./manifest.json?brand=album-658-brand">
-  <link rel="stylesheet" href="./collection.css?v=26">
+  <link rel="stylesheet" href="./collection.css?v=27">
   <link rel="stylesheet" href="./physical-collection.css?v=3">
   <link rel="stylesheet" href="./suite.css?v=15">
 </head>
@@ -19,7 +19,7 @@
   <header class="topbar">
     <div class="brand">
       <img src="./assets/accord-180.png?brand=album-658-brand" width="48" height="48" alt="" aria-hidden="true">
-      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.6.11</span></div>
+      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.6.12</span></div>
     </div>
     <div class="suite-header-actions"><span id="headerSyncState" class="sync-state">Sul dispositivo</span><a class="suite-companion" data-suite-companion href="https://music-wishlist-monitor.henryfelber.workers.dev/" aria-label="Apri Accord Scout"><svg class="command-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 7h13m-4-4 4 4-4 4M17 17H4m4-4-4 4 4 4"/></svg><span>Scout</span></a></div>
   </header>
@@ -89,7 +89,7 @@
         <button id="qolQueue" type="button" class="secondary">Coda per tempo disponibile</button>
         <button id="qolMulti" type="button" class="secondary" aria-pressed="false">Seleziona più album</button>
         <button id="openQuickReview" type="button" class="secondary">Revisione rapida</button>
-        <button id="qolLinkCollection" type="button" class="secondary" data-command-icon="sync" hidden>Collega la raccolta a un catalogo</button>
+        <button id="qolLinkCollection" type="button" class="secondary" data-command-icon="sync" hidden>Collega la raccolta</button>
         <button id="qolReviewLinks" type="button" class="secondary" data-command-icon="album" hidden>Collegamenti da verificare</button>
         <button id="qolFindCovers" type="button" class="secondary" data-command-icon="album" hidden>Cerca copertine</button>
         <div id="qolCoverFeedback" class="cover-search-feedback" hidden></div>
@@ -102,7 +102,10 @@
     <div id="catalogBody" class="suite-panel-body" role="region" aria-label="Ricerca e risultati album" tabindex="0">
       <button id="openPhysicalTools" class="secondary" type="button" data-command-icon="record">Aggiungi CD o vinile non presente nei cataloghi</button>
       <form id="catalogForm" class="suite-form">
-        <label>Catalogo<select id="catalogService"><option value="spotify">Spotify</option><option value="tidal">TIDAL</option><option value="qobuz">Qobuz</option></select></label>
+        <details id="catalogOverride" class="filter-disclosure">
+          <summary>Cerca in un altro catalogo</summary>
+          <label>Solo per questa ricerca<select id="catalogService" aria-label="Catalogo per questa ricerca"><option value="spotify">Spotify</option><option value="tidal">TIDAL</option><option value="qobuz">Qobuz</option></select></label>
+        </details>
         <div class="catalog-criteria suite-catalog-criteria" aria-describedby="catalogSearchHelp">
           <label>Artista<input id="catalogArtist" type="search" maxlength="100" autocomplete="off"></label>
           <label>Titolo album<input id="catalogTitle" type="search" maxlength="100" autocomplete="off"></label>
@@ -149,9 +152,11 @@
     </section>
     <section class="suite-settings-panel">
       <h3>Servizi musicali</h3>
-      <label>Servizio<select id="settingsService"><option value="spotify">Spotify</option><option value="tidal">TIDAL</option><option value="qobuz">Qobuz</option></select></label>
-      <p id="serviceStatus" role="status"></p>
-      <details class="filter-disclosure suite-settings-advanced"><summary>Configura accesso al servizio</summary><div><label id="clientField">Client ID dell'applicazione<input id="clientId" autocomplete="off"></label>
+      <label>Servizio preferito<select id="settingsService" aria-label="Servizio preferito"><option value="spotify">Spotify</option><option value="tidal">TIDAL</option><option value="qobuz">Qobuz</option></select></label>
+      <p class="muted">Album prova prima questo servizio, poi gli altri.</p>
+      <details class="filter-disclosure suite-settings-advanced"><summary>Gestisci gli accessi</summary><div>
+      <label>Account da gestire<select id="settingsAccessService" aria-label="Account da gestire"><option value="spotify">Spotify</option><option value="tidal">TIDAL</option><option value="qobuz">Qobuz</option></select></label>
+      <p id="serviceStatus" role="status"></p><label id="clientField">Client ID dell'applicazione<input id="clientId" autocomplete="off"></label>
       <div id="redirectField"><label>Redirect URI (indirizzo di ritorno)<input id="redirectUri" readonly></label><button id="copyRedirectUri" type="button" class="secondary">Copia Redirect URI</button><p id="redirectStatus" role="status" aria-live="polite"></p></div>
       <div data-service="tidal" hidden><p>Registra esattamente il Redirect URI mostrato qui sopra nel TIDAL Developer Dashboard, inclusa la barra finale, poi collega. Per la PWA principale: https://melvin-91.github.io/accord-album-pwa/</p></div>
       <div data-service="qobuz" hidden>
@@ -159,11 +164,10 @@
         <label>Token di sessione<input id="qobuzToken" type="password" autocomplete="off"></label>
         <p class="muted">Usa il token di sessione Qobuz, non la password.</p>
       </div>
-      </div></details>
       <div class="dialog-actions"><button id="connectService" type="button">Collega servizio</button><button id="disconnectService" type="button" class="secondary">Scollega</button></div>
-      <button id="checkAlbumLinks" type="button" class="secondary">Controlla collegamenti in tutta la raccolta</button>
-      <p class="muted">Cerca nel servizio selezionato. Collega solo una corrispondenza esatta e univoca dopo conferma; gli esiti dubbi restano da verificare.</p>
-      <p class="muted">Gli accessi restano salvati in questo browser. Scollega il servizio sui dispositivi condivisi.</p>
+      <p class="muted">Gli accessi restano su questo dispositivo.</p>
+      </div></details>
+
     </section>
     <section class="suite-settings-panel">
       <h3>Apertura degli album</h3>
@@ -216,6 +220,6 @@
   <dialog id="choiceDialog" aria-label="Conferma operazione"></dialog>
   <dialog id="qolActionsDialog" class="suite-sheet suite-album-actions" aria-labelledby="qolActionsTitle"><div class="dialog-heading"><h2 id="qolActionsTitle">Gestisci album</h2><button type="button" id="qolActionsClose" aria-label="Chiudi" data-command-icon="close"></button></div><p id="actionFeedback" role="status" hidden></p><div id="qolActionsBody" class="suite-sheet-body"></div></dialog>
   <noscript>Attiva JavaScript per usare la raccolta. I dati locali non vengono modificati senza JavaScript.</noscript>
-  <script type="module" src="./collection-app.mjs?v=107"></script>
+  <script type="module" src="./collection-app.mjs?v=110"></script>
 </body>
 </html>

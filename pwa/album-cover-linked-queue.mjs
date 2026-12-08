@@ -38,13 +38,14 @@ export async function prepareCoverRows(rows,{signal,prepare,onProgress=()=>{},in
 export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,now=()=>Date.now()}) {
   const completed=new Map();
   let active=false;
-  async function run(rows,{signal,onChange=()=>{},onResult=()=>{}}) {
+  async function run(rows,{signal,onChange=()=>{},onResult=()=>{},onEditionFound=()=>{},onEditionMissing=()=>{},circuit}) {
     if(active) return {status:"running",written:0};
     active=true;
     let written=0,until=0;
-    const unavailable=new Set(), deferred=new Set();
-    const temporaryFailures=new Map();
-    let missing=0,temporary=0;
+    const unavailable=circuit?.unavailable??new Set(), deferred=new Set();
+    const temporaryFailures=circuit?.temporaryFailures??new Map();
+    const stopReasons=circuit?(circuit.stopReasons??=new Map()):new Map();
+    let missing=0,temporary=0,failed=0;
     try {
       const counts=new Map();
       for(const row of rows)counts.set(row.id,(counts.get(row.id)??0)+1);
@@ -56,57 +57,83 @@ export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,n
         if(completed.get(row.id)===row.revision){report("previous");continue;}
         const preliminary=linkedCoverPrecheck(row);
         if(preliminary){report(preliminary);continue;}
-        const service=coverProvider(row.link);
-        if(unavailable.has(service)){report("not_checked",service);continue;}
-        const pause=pausedUntil(row);
-        if(Number.isFinite(pause)&&pause>now()){until=Math.max(until,pause);if(service)deferred.add(service);report("deferred",service);continue;}
-        const expected=await abortable(cache.readCatalogReference(row.id),signal);
-        let candidate;
-        try{
-          candidate=await planLinkedCover(row,{readers,measure,current,signal});
-        }catch(e){
+        const edges=row.attempts??(row.editions?.length?row.editions:[row]);
+        let last=null;
+        const miss=(status,service,reason)=>{last??={status,service,reason};};
+        for(const edge of edges){
           signal.throwIfAborted();
-          const pauseAfterError=pausedUntil(row);
-          if(Number.isFinite(pauseAfterError)&&pauseAfterError>now()){
-            until=Math.max(until,pauseAfterError);if(service)deferred.add(service);report("deferred",service);continue;
+          const candidateRow={...row,link:edge.link,editionId:edge.editionId};
+          const liveEdge=id=>{
+            const live=current(id);
+            if(!live||live.revision!==row.revision)return null;
+            const selected=(live.editions?.length?live.editions:[live]).find(item=>item.link===edge.link&&item.editionId===edge.editionId);
+            return selected?{...live,link:selected.link,editionId:selected.editionId}:null;
+          };
+          const service=coverProvider(edge.link);
+          if(unavailable.has(service)){miss("not_checked",service,stopReasons.get(service));continue;}
+          const pause=pausedUntil(candidateRow);
+          if(Number.isFinite(pause)&&pause>now()){
+            until=Math.max(until,pause);if(service)deferred.add(service);miss("deferred",service);continue;
           }
-          // A structured failure must refer to the exact album endpoint.
-          // An untyped error still stops that service; never guess from its message.
-          if(e?.scope==="linked-album"&&(e.status===404||e.status===410)){
-            missing++;
-            report("edition_missing",service);
-            continue;
+          const expected=await abortable(cache.readCatalogReference(row.id),signal);
+          let candidate;
+          try{
+            candidate=await planLinkedCover(candidateRow,{readers,measure,current:liveEdge,signal});
+          }catch(e){
+            signal.throwIfAborted();
+            const pauseAfterError=pausedUntil(candidateRow);
+            if(Number.isFinite(pauseAfterError)&&pauseAfterError>now()){
+              until=Math.max(until,pauseAfterError);if(service)deferred.add(service);miss("deferred",service);continue;
+            }
+            if(e?.scope==="linked-album"&&(e.status===404||e.status===410)){
+              temporaryFailures.delete(service);
+              if(liveEdge(row.id))onEditionMissing(candidateRow.editionId??row.id);
+              miss("edition_missing",service);continue;
+            }
+            const exact=e?.scope==="linked-album",profile=e?.scope==="catalog-profile";
+            // A refusal of a single edition is not evidence that the account
+            // or the catalog is unavailable. The adapter still owns Retry-After.
+            if(exact&&[400,403,422].includes(e.status)){
+              temporaryFailures.delete(service);
+              miss("provider_failed",service,"edition_refused");continue;
+            }
+            const reason=["session_missing","session_mismatch","renewal_rejected","renewal_unavailable"].includes(e?.coverReason)?e.coverReason:
+              (exact||profile)&&e.status===401?"access":profile&&e.status===403?"refused":
+              e?.name==="TimeoutError"?"timeout":(exact||profile)&&e.status>=500&&e.status<=599?"temporarily_unavailable":"unknown";
+            if(service){
+              const accountFailure=["session_missing","session_mismatch","renewal_rejected","access","refused"].includes(reason);
+              const failures=(temporaryFailures.get(service)??0)+1;
+              temporaryFailures.set(service,failures);
+              // No repeat of this edition. Only the next distinct read gets
+              // a chance after one transient or unclassified failure.
+              if(accountFailure||failures>=2){
+                unavailable.add(service);
+                stopReasons.set(service,reason);
+              }
+            }
+            miss("provider_failed",service,reason);continue;
           }
-          if(service&&e?.scope==="linked-album"&&e.status>=500&&e.status<=599){
-            // A single edition's server error is not proof the whole service is down.
-            // Do not retry that row; stop on the second consecutive 5xx for that service.
-            const failures=(temporaryFailures.get(service)??0)+1;
-            temporaryFailures.set(service,failures);
-            temporary++;
-            if(failures>=2)unavailable.add(service);
-            report("provider_failed",service,"temporarily_unavailable");
-            continue;
-          }
-          if(service)unavailable.add(service);
-          const scoped=["linked-album","catalog-profile"].includes(e?.scope);
-          const reason=["session_missing","session_mismatch","renewal_rejected","renewal_unavailable"].includes(e?.coverReason)?e.coverReason:
-            scoped&&e.status===401?"access":
-            scoped&&e.status===403?"refused":
-            e?.name==="TimeoutError"?"timeout":"unknown";
-          report("provider_failed",service,reason);
-          continue;
+          temporaryFailures.delete(service);
+          if(candidate.status==="changed"||candidate.status==="preserved"){last={status:candidate.status,service};break;}
+          if(candidate.status!=="ready"){miss(candidate.status,service);continue;}
+          onEditionFound(candidate.albumId);
+          const applied=await cache.updateLinkedReference(row.id,candidate.image,expected,()=>{
+            const live=liveEdge(row.id);
+            return !signal.aborted&&!!live&&live.cover?.kind!=="personal";
+          },candidate.albumId);
+          if(!applied){last={status:"write_skipped",service};break;}
+          completed.set(row.id,row.revision);
+          written++;
+          last={status:"updated",service};
+          onChange({...candidate,albumId:row.id});
+          break;
         }
-        temporaryFailures.delete(service);
-        if(candidate.status!=="ready"){report(candidate.status,service);continue;}
-        const applied=await cache.updateLinkedReference(row.id,candidate.image,expected,()=>{
-          const live=current(row.id);
-          return !signal.aborted&&live?.revision===row.revision&&live.link===row.link&&live.cover?.kind!=="personal";
-        },candidate.albumId);
-        if(!applied){report("write_skipped",service);continue;}
-        completed.set(row.id,row.revision);
-        written++;
-        report("updated",service);
-        onChange({...candidate,albumId:row.id});
+        if(last?.status==="edition_missing")missing++;
+        if(last?.status==="provider_failed"){
+          failed++;
+          if(last.reason==="temporarily_unavailable")temporary++;
+        }
+        if(last)report(last.status,last.service,last.reason);
       }
       const details={
         ...(unavailable.size?{unavailable:[...unavailable]}:{}),
@@ -115,7 +142,7 @@ export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,n
         ...(temporary?{temporary}:{})
       };
       if(until>now())return {status:"paused",until,written,...details};
-      return {status:unavailable.size||missing||temporary?"partial":"complete",written,...details};
+      return {status:unavailable.size||missing||failed?"partial":"complete",written,...details};
     }finally{active=false;}
   }
   return {run};

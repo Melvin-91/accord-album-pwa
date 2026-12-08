@@ -55,7 +55,7 @@ test("batch reports one safe outcome per row; blocked services do not hide alrea
     measure:async()=>({width:640,height:640}),
     read:async x=>{
       reads.push(x.id);
-      if(x.id===bad.id)throw Object.assign(Error("do not expose this"),{scope:"linked-album",status:403});
+      if(x.id===bad.id)throw Object.assign(Error("do not expose this"),{scope:"catalog-profile",status:403});
       if(x.id===absent.id)throw Object.assign(Error("404"),{scope:"linked-album",status:404});
       return {id:x.id,image:fixtures[1][3]};
     }

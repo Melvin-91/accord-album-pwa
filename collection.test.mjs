@@ -1660,7 +1660,7 @@ test("the active shell contains only collection workflows and precaches its comp
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   const html = read("index.html"), app = read("collection-app.mjs"), sw = read("sw.js");
   assertAlbumEntryCached(html, sw);
-  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=26">/);
+  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=27">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/physical-collection\.css\?v=3">/);
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
   assert.match(html, /id="duplicates"/); assert.match(html, /Content-Security-Policy/);
@@ -1687,7 +1687,9 @@ test("the active shell contains only collection workflows and precaches its comp
     assert.ok(sw.includes(`"./${dependency}"`), `Offline dependency missing: ${dependency}`);
   }
   assert.doesNotMatch(sw, /tidal-ui\.mjs|playlist-ui\.mjs|suggestions-ui\.mjs|music-completion-ui\.mjs/);
-  assert.match(html, /id="checkAlbumLinks"/);
+  assert.doesNotMatch(html, /id="checkAlbumLinks"/);
+  assert.match(html, /id="qolLinkCollection"/);
+  assert.match(html, /<details id="catalogOverride"[\s\S]*?id="catalogService"[\s\S]*?<\/details>/);
   assert.match(app, /openAssociationDialog\(\{[\s\S]*?albums: store\.state\.albums, links, provider/);
   assert.match(app, /withCompleteness: true/);
 });

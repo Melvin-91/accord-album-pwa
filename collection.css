@@ -294,3 +294,16 @@ html[data-accord-app="album"]{scroll-padding-top:calc(52px + env(safe-area-inset
   background:var(--bg);
   box-shadow:0 6px 0 var(--bg),0 -6px 0 var(--bg);
 }
+
+
+/* Album Tools: the same row text and geometry for actions and disclosures.
+   A chevron signals expansion; accent stays for selection and focus. */
+[data-accord-suite] #collectionTools .suite-tool-list>details>summary,
+[data-accord-suite] #collectionTools .suite-tool-list>button{
+  color:var(--ink);
+  font-size:.8125rem;
+  font-weight:400;
+}
+[data-accord-suite] #collectionTools .suite-tool-list>details{padding-block:0}
+[data-accord-suite] #collectionTools .suite-tool-list>details>summary{min-height:44px}
+[data-accord-suite] #collectionTools .suite-tool-list>details>summary::after{color:inherit}
