@@ -80,6 +80,7 @@ export function setEditionLink(storage, album, provider, selected = null) {
   const collection = JSON.parse(storage.getItem(key) || "{}");
   commitLocalRestore(storage, key, collection, collection,
     { "accord-music-edition-links-v1": links }, "Associazione esplicita di edizione");
+  return collection;
 }
 
 export function pauseRemaining(storage, provider, now = Date.now()) {

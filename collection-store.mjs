@@ -5,6 +5,7 @@ import { catalogTarget } from "./music-completion.mjs?v=7";
 import { addPhysicalRecords, createPhysicalStore, PHYSICAL_KEY, physicalKey,
   setPhysicalRecordFormat, validatePhysicalRecords } from "./physical-collection.mjs?v=2";
 import { EDITION_LINKS_KEY, localEditionLinks, validateEditionLinks } from "./edition-links-sync.mjs?v=1";
+import { setEditionLink } from "./music-continuity.mjs?v=14";
 
 export const COLLECTION_KEY = "accord-album-pwa-v1";
 const DURATIONS_KEY = "accord-listening-album-durations-v1";
@@ -224,6 +225,19 @@ export function createCollectionStore(storage) {
   }
   return {
     get state() { return state; }, links, linksSnapshot, assertLinksSnapshot, assertCurrent, commit, durations, durationSnapshot, assertDurationSnapshot,
+    linkEdition(albumId, provider, edition) {
+      assertCurrent();
+      assertLibraryEditable();
+      const album = state.albums.find(row => row.id === albumId);
+      if (!album) throw new Error("Scheda cambiata. Riapri la verifica.");
+      const record = setEditionLink(storage, album, provider, edition);
+      const written = JSON.stringify(record);
+      if (storage.getItem(COLLECTION_KEY) !== written) throw new Error("Raccolta cambiata. Riapri Accord prima di continuare.");
+      // This synchronous transaction only updates links, activity and local history.
+      // Keep every normalized collection field and adopt only our exact persisted revision.
+      serialized = written;
+      state = { ...state, activity: record.activity, collectionHistory: record.collectionHistory };
+    },
     addPhysical(rows) {
       assertPhysicalEditable();
       commit({ ...state, physical: addPhysicalRecords(state.physical, rows) }, rows.flatMap(row=>[...(row.cd?[scoutSupportKey(row.artist,row.title,"CD")]:[]),...(row.vinyl?[scoutSupportKey(row.artist,row.title,"Vinyl")]:[])]));

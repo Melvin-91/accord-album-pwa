@@ -318,3 +318,15 @@ html[data-accord-app="album"]{scroll-padding-top:calc(52px + env(safe-area-inset
 @media (pointer:coarse){
   .album-card[data-selectable-album] :is(.artwork,.suite-album-title,.album-metadata,.album-state-line){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 }
+
+
+/* Selection is a compact row until the user asks for bulk actions. */
+[data-accord-suite] #qolBulk.album-selection:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch;gap:8px;margin:8px 0 12px;padding:0;background:transparent;border:0}
+[data-accord-suite] .album-selection-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+[data-accord-suite] .album-selection-bar>span{flex:1 1 7ch;color:var(--muted);font-size:.875rem}
+[data-accord-suite] .album-selection-bar>button{margin:0;min-height:44px}
+[data-accord-suite] .album-selection-options:not([hidden]){display:grid;gap:0;padding:0 12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card)}
+[data-accord-suite] .album-selection-group{display:grid;gap:8px;min-width:0;padding:12px 0}
+[data-accord-suite] .album-selection-group+.album-selection-group{border-top:1px solid var(--line)}
+[data-accord-suite] .album-selection-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:8px}
+[data-accord-suite] .album-selection-group button{margin:0;min-width:0;min-height:44px}
