@@ -1,5 +1,5 @@
-import { createLinkedCoverBatch, prepareCoverRows } from "./album-cover-linked-queue.mjs?v=4";
-import { linkedCoverPrecheck } from "./album-cover-linked.mjs";
+import { createLinkedCoverBatch, prepareCoverRows } from "./album-cover-linked-queue.mjs?v=5";
+import { linkedCoverPrecheck } from "./album-cover-linked.mjs?v=2";
 import { abortable } from "./service-requests.mjs?v=4";
 import { RECOVERY_KEY, MAX_BACKUP_BYTES, openAlbumRecoveryStorage, recoveryDestination, exportAlbumMusic, inspectAlbumMusic, backupCounts, restoreAlbumMusic } from "./album-music-backup.mjs?v=1";
 import {suiteFeedback,suiteSyncState,suiteConfirm,suiteInformation,installSuiteUpdate} from "./suite-interactions.mjs?v=2";
@@ -8,12 +8,13 @@ import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntent
 import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
-import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=24";
+import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=25";
 import { createCollectionSync } from "./collection-sync.mjs?v=16";
 import { configureMusicAppLink, openAssociatedEditionDialog, selectedMusicEdition, setTidalAlbumLinkResolver,
   webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=8";
-import { associationUpdates, openAssociationDialog } from "./album-association.mjs?v=17";
-import { LIBRARY_CHOICES_KEY, readLibraryChoices, changeLibraryChoice, manuallyUnavailable } from "./music-library-choices.mjs?v=2";
+import { editionLink, setEditionLink, sourceIdentity } from "./music-continuity.mjs?v=13";
+import { associationUpdates, openAssociationDialog, openEditionChooser } from "./album-association.mjs?v=18";
+import { LIBRARY_CHOICES_KEY, readLibraryChoices, changeLibraryChoice, manuallyUnavailable, recordAssociationChecks, libraryChoice } from "./music-library-choices.mjs?v=3";
 import { openTidalPreview } from "./tidal-preview.mjs?v=2";
 import { albumSearchMatch, shortReleaseKind } from "./music-suggestion-filters.mjs?v=4";
 import { commandIconElement, commandIconName, installCommandIcons } from "./command-icons.mjs?v=7";
@@ -56,6 +57,20 @@ const musicServiceName = (provider) => ({ spotify: "Spotify", tidal: "TIDAL", qo
 const musicService = () => ["spotify", "tidal", "qobuz"].includes(localStorage.getItem("accord-music-service-v1"))
   ? localStorage.getItem("accord-music-service-v1") : "spotify";
 const EDITION_LINKS_KEY = "accord-music-edition-links-v1";
+const COVER_SERVICE_KEY="accord-album-cover-service-v1";
+const coverService=()=>{
+  const choice=localStorage.getItem(COVER_SERVICE_KEY);
+  return ["spotify","tidal","qobuz"].includes(choice)?choice:musicService();
+};
+const coverProviderFromId=id=>id?.startsWith("tidal:")?"tidal":id?.startsWith("qobuz:")?"qobuz":"spotify";
+function safeCoverEdition(album,provider,links){
+  try{return editionLink(localStorage,album,provider,links)}
+  catch{return null}
+}
+function linkedCoverChoice(album,provider,links){
+  const edition=coverProviderFromId(album.id)===provider?null:safeCoverEdition(album,provider,links);
+  return {link:edition?.url??album.url,editionId:edition?.id??album.id};
+}
 const DURATION_FAILURES_KEY = "accord-duration-retry-failures-v1";
 const node = (tag, text = "", attributes = {}) => {
   const value = document.createElement(tag); value.textContent = text;
@@ -63,7 +78,10 @@ const node = (tag, text = "", attributes = {}) => {
   return value;
 };
 let store, sync, physicalCollection, servicesPromise, catalogAbort, durationAbort, busy = false, visibleLimit = 40, resultAlbums = [], generation = 0;
-const covers = createCollectionCoverCache(indexedDB), cards = new Map(), urls = new Map();
+const covers = createCollectionCoverCache(indexedDB,{allowAlternate(id,sourceId){
+  const album=store?.state.albums.find(item=>item.id===id);
+  return !!album&&safeCoverEdition(album,coverProviderFromId(sourceId))?.id===sourceId;
+}}), cards = new Map(), urls = new Map();
 let resultCoverUrls = new Map();
 let resultMetadata = new Map();
 const comparedEditions = new Set();
@@ -512,13 +530,12 @@ async function showLinkedArtwork(image) {
   const {id,hash}=image.dataset;
   const isCurrent=()=>image.isConnected&&image.dataset.hash===hash&&
     !image.parentElement.querySelector(".qol-personal-art");
-  const source=await covers.getCatalogSource(id);
-  const recorded=await covers.readCatalogReference(id);
-  if(!source||recorded.sourceId!==id||recorded.url!==source.image||!isCurrent()||image.getAttribute("src")===source.image)return;
+  const source=await covers.getCatalogSource(id,{attachedOnly:true});
+  if(!source||!isCurrent()||image.getAttribute("src")===source.image)return;
   const replacement=await coverImage(source.image,null,image);
   if(!replacement||!isCurrent())return;
-  const latest=await covers.readCatalogReference(id);
-  if(latest.sourceId!==id||latest.url!==source.image||!isCurrent())return;
+  const latest=await covers.getCatalogSource(id,{attachedOnly:true});
+  if(latest?.image!==source.image||latest.edition!==source.edition||!isCurrent())return;
   replacement.classList.add("loaded"); replacement.dataset.linkedCover=source.provider;
   const art=image.parentElement;
   image.replaceWith(replacement);
@@ -550,10 +567,11 @@ const coverObserver = new IntersectionObserver((entries) => {
       if (data) source = URL.createObjectURL(new Blob([data], { type: "image/jpeg" }));
       else source = await covers.getUrl(id);
       if (source && !source.startsWith("blob:") && !trustedCoverUrl(source)) return;
-      if (!source || !entry.target.isConnected || entry.target.dataset.hash !== hash) {
+      if (!entry.target.isConnected || entry.target.dataset.hash !== hash) {
         if (source?.startsWith("blob:")) URL.revokeObjectURL(source);
         return;
       }
+      if(!source){void showLinkedArtwork(entry.target).catch(()=>{});return;}
       if (source.startsWith("blob:")) {
         if (urls.has(id)) URL.revokeObjectURL(urls.get(id));
         urls.set(id, source);
@@ -1439,17 +1457,23 @@ async function serviceSettings() {
   $("redirectUri").value = provider === "qobuz" ? "" : (settings.redirectUri || new URL("./", location.href).href);
   $("redirectField").hidden = provider === "qobuz"; $("clientField").hidden = provider === "qobuz";
 }
-let collectionAssociationOpen = false;
-async function checkCollectionAssociations() {
+let collectionAssociationOpen = false, coverScanInProgress=false;
+async function checkCollectionAssociations({provider:requestedProvider,automatic=false}={}) {
   if (collectionAssociationOpen) return;
-  const client = await services(), provider = $("settingsService").value;
-  client.select(provider);
+  if(coverScanInProgress)throw new Error("Prima attendi o interrompi la ricerca copertine.");
+  const client=await services(),provider=requestedProvider??$("settingsService").value;
+  if(automatic&&!client.settings(provider).connected){
+    await choice("Collega "+musicServiceName(provider),[node("p","Prima collega il servizio nelle impostazioni di Album.")],[["close","Chiudi"]]);return;
+  }
   const linksSnapshot = localStorage.getItem(EDITION_LINKS_KEY), links = JSON.parse(linksSnapshot || "{}");
+  const accountSnapshot=localStorage.getItem("accord-music-auth-revision-v1");
   let choicesSnapshot = localStorage.getItem(LIBRARY_CHOICES_KEY);
   const choices = readLibraryChoices(localStorage);
+  const previousProvider=client.provider;
+  client.select(provider);
   const guard = () => {
     store.assertCurrent();
-    if (client.provider !== provider) throw new Error("Servizio musicale cambiato: ripeti il controllo.");
+    if (client.provider !== provider || localStorage.getItem("accord-music-auth-revision-v1")!==accountSnapshot) throw new Error("Servizio musicale cambiato: ripeti il controllo.");
     if (localStorage.getItem(EDITION_LINKS_KEY) !== linksSnapshot
         || localStorage.getItem(LIBRARY_CHOICES_KEY) !== choicesSnapshot) {
       throw new Error("Collegamenti o scelte locali cambiati: ripeti il controllo.");
@@ -1458,22 +1482,20 @@ async function checkCollectionAssociations() {
   collectionAssociationOpen = true;
   try {
     openAssociationDialog({
-      albums: store.state.albums, links, provider,
+      albums: store.state.albums, links, provider, guard, automatic,
+      onStart:()=>localStorage.setItem(COVER_SERVICE_KEY,provider),
       unavailableIds: store.state.albums.filter(album => manuallyUnavailable(choices, album, provider)).map(album => album.id),
       observed: plan => {
         guard();
-        let updated = readLibraryChoices(localStorage);
-        for (const row of plan.rows) if (!["native", "linked", "unavailable"].includes(row.state)) {
-          updated = changeLibraryChoice(updated, row.album, { provider, state: row.state });
-        }
-        localStorage.setItem(LIBRARY_CHOICES_KEY, JSON.stringify(updated));
+        const updated=recordAssociationChecks(readLibraryChoices(localStorage),provider,plan.rows);
+        localStorage.setItem(LIBRARY_CHOICES_KEY,JSON.stringify(updated));
         choicesSnapshot = localStorage.getItem(LIBRARY_CHOICES_KEY);
       },
-      search: async album => {
+      search: async (album,{signal}={}) => {
         guard();
         const query = `${album.artist} ${album.name}`;
         if (query.length > 100) return { albums: [], complete: false };
-        const options = { withCompleteness: true };
+        const options = { withCompleteness: true, signal };
         if (provider === "spotify") options.criteria = { artist: album.artist, title: album.name };
         const page = await client.search(query, options);
         guard();
@@ -1488,13 +1510,102 @@ async function checkCollectionAssociations() {
         report(`${plan.rows.filter(row => row.state === "found").length} album collegati a ${musicServiceName(provider)} su questo dispositivo.`);
       },
       report,
-      closed: () => { collectionAssociationOpen = false; },
+      closed: () => {
+        collectionAssociationOpen=false;
+        if(automatic&&client.provider===provider&&previousProvider!==provider)client.select(previousProvider);
+        if(automatic)render();
+      },
     });
   } catch (error) {
-    collectionAssociationOpen = false;
+    collectionAssociationOpen=false;
+    if(automatic&&client.provider===provider&&previousProvider!==provider)client.select(previousProvider);
     throw error;
   }
 }
+const linkReviewLabels={ambiguous:"Più edizioni",incomplete:"Ricerca parziale",review:"Edizione dubbia",
+  stale:"Collegamento da rivedere",missing:"Non trovato",error:"Ricerca interrotta"};
+const linkReviewStates=new Set(Object.keys(linkReviewLabels));
+async function chooseLinkProvider(title){
+  const select=node("select","",{"aria-label":"Catalogo musicale"});
+  for(const provider of ["spotify","tidal","qobuz"])select.append(node("option",musicServiceName(provider),{value:provider}));
+  select.value=coverService();
+  const label=node("label","Catalogo musicale");label.append(select);
+  return await choice(title,[label],[["next","Continua"],["cancel","Annulla"]])==="next"?select.value:null;
+}
+async function reviewCollectionAssociations(){
+  const provider=await chooseLinkProvider("Collegamenti da verificare");
+  if(!provider||!store)return;
+  const client=await services();
+  if(!client.settings(provider).connected){
+    await choice("Collega "+musicServiceName(provider),[node("p","Prima collega il servizio nelle impostazioni di Album.")],[["close","Chiudi"]]);return;
+  }
+  const previousProvider=client.provider;
+  client.select(provider);
+  const list=node("div"),status=node("p","",{role:"status"}),more=node("button","Mostra altri album",{type:"button",class:"secondary"});
+  let limit=30;
+  const draw=()=>{
+    const choices=readLibraryChoices(localStorage);
+    const all=store.state.albums.filter(album=>coverProviderFromId(album.id)!==provider
+      && !safeCoverEdition(album,provider) && linkReviewStates.has(libraryChoice(choices,album).services?.[provider]?.state));
+    status.textContent=all.length?all.length+" collegamenti da verificare.":"Nessun collegamento da verificare.";
+    const rows=all.slice(0,limit).map(album=>{
+      const state=libraryChoice(choices,album).services?.[provider]?.state;
+      const title=album.artist+" · "+album.name;
+      const button=node("button","Verifica",{type:"button",class:"secondary","aria-label":"Verifica "+title});
+      button.addEventListener("click",()=>{
+        const snapshot=localStorage.getItem(EDITION_LINKS_KEY),identity=sourceIdentity(album);
+        const account=localStorage.getItem("accord-music-auth-revision-v1");
+        const guard=()=>{
+          store.assertCurrent();
+          const current=store.state.albums.find(item=>item.id===album.id);
+          if(!current||sourceIdentity(current)!==identity||client.provider!==provider
+            ||localStorage.getItem(EDITION_LINKS_KEY)!==snapshot
+            ||localStorage.getItem("accord-music-auth-revision-v1")!==account)
+            throw new Error("Collegamento o account cambiato. Riapri la verifica.");
+          return current;
+        };
+        openEditionChooser({provider,sourceAlbum:album,query:album.artist+" "+album.name,searchNow:true,inspect:true,editionDetails:album=>client.releaseMetadata(album),
+          search:async (query)=>{guard();const page=await client.search(query,{withCompleteness:true});guard();return page;},
+          load:async id=>{guard();const found=await client.search(id,{reference:true});guard();return found.find(item=>item.id===id);},
+          selected:edition=>{
+            try{
+              setEditionLink(localStorage,guard(),provider,edition);
+              render();draw();report("Edizione confermata su "+musicServiceName(provider)+".");
+            }catch(error){status.textContent=error.message;report(error.message,true);}
+          },
+        });
+      });
+      const row=node("div","",{class:"duration-failure"});
+      row.append(node("p",title+" · "+(linkReviewLabels[state]??"Da verificare")),button);
+      return row;
+    });
+    list.replaceChildren(...rows);more.hidden=all.length<=limit;
+  };
+  more.addEventListener("click",()=>{limit+=30;draw()});
+  try{
+    draw();await choice("Collegamenti da verificare · "+musicServiceName(provider),[status,list,more],[["close","Chiudi"]]);
+  }finally{
+    if(client.provider===provider&&previousProvider!==provider)client.select(previousProvider);
+    render();
+  }
+}
+function mountCollectionAssociationTools(){
+  if(albumRecoveryProfile())return;
+  for(const [id,action] of [
+    ["qolLinkCollection",async()=>{
+      const provider=await chooseLinkProvider("Collega la raccolta a un catalogo");
+      if(provider)await checkCollectionAssociations({provider,automatic:true});
+    }],
+    ["qolReviewLinks",reviewCollectionAssociations],
+  ]){
+    const button=$(id);button.hidden=false;
+    button.addEventListener("click",()=>{
+      if(coverScanInProgress||collectionAssociationOpen){report("Prima termina la ricerca in corso.",true);return;}
+      $("collectionTools").close();void action().catch(error=>report(error.message,true));
+    });
+  }
+}
+
 try {
   store = createCollectionStore(localStorage);
   physicalCollection = initializePhysicalCollection({ store, report, render, confirmImport:suiteConfirm });
@@ -1720,11 +1831,12 @@ function mountLinkedCoverSearch() {
     reportSummary.textContent=labels[2]+": "+buckets[2].length+" · Dettaglio copertine";
     return buckets.map(entries=>entries.length);
   }
-  function rowFor(album, personalCovers=readPersonalCovers(localStorage)) {
+  function rowFor(album, personalCovers=readPersonalCovers(localStorage),provider=coverService(),links) {
     if(!album)return null;
     const artKey=scoutIdentity(album.artist,album.name);
     const privateArt=validPersonalCover(personalCovers[artKey]);
-    return {id:album.id,artist:album.artist,title:album.name,link:album.url,revision:JSON.stringify([album,privateArt]),cover:privateArt?{kind:"personal"}:null};
+    const {link,editionId}=linkedCoverChoice(album,provider,links);
+    return {id:album.id,artist:album.artist,title:album.name,link,editionId,revision:JSON.stringify([album,privateArt,link]),cover:privateArt?{kind:"personal"}:null};
   }
   const current=id=>rowFor(store?.state.albums.find(album=>album.id===id));
   const measure=async(source,{signal})=>{
@@ -1765,15 +1877,18 @@ function mountLinkedCoverSearch() {
     return knownUrl||old?{kind:"unmeasured"}:null;
   };
   button.addEventListener("click",async()=>{
-    if(!store||liveRun||button.disabled)return;
+    if(!store||liveRun||button.disabled||collectionAssociationOpen)return;
     if(navigator.onLine===false){status.textContent="Nessuna connessione. Le copertine attuali restano.";return;}
-    const controller=new AbortController();liveRun=controller;
+    const controller=new AbortController();liveRun=controller;coverScanInProgress=true;
     status.textContent="Controllo le copertine attuali.";button.disabled=true;
     feedback.hidden=false;progress.hidden=false;
     cancel.hidden=false;cancel.disabled=false;
     groups.replaceChildren();report.open=false;report.hidden=true;
     const personalCovers=readPersonalCovers(localStorage);
-    const rows=store.state.albums.map(album=>rowFor(album,personalCovers));
+    let links={};
+    try{links=JSON.parse(localStorage.getItem(EDITION_LINKS_KEY)||"{}");}catch{}
+    const provider=coverService();
+    const rows=store.state.albums.map(album=>rowFor(album,personalCovers,provider,links));
     const loaded=new Map([...document.querySelectorAll(".album-card .artwork img[data-id]")]
       .map(image=>[image.dataset.id,image]));
     const outcomes=new Map();
@@ -1801,12 +1916,13 @@ function mountLinkedCoverSearch() {
       if(rows.length)renderCoverReport(rows,outcomes);
     }
     finally{if(liveRun===controller){
-      liveRun=null;button.disabled=false;cancel.hidden=true;progress.hidden=true;
+      liveRun=null;coverScanInProgress=false;button.disabled=false;cancel.hidden=true;progress.hidden=true;
     }}
   });
   window.addEventListener("pagehide",()=>liveRun?.abort(),{once:true});
 }
 mountLinkedCoverSearch();
+mountCollectionAssociationTools();
 mountAlbumCoverSearch();
 
 $("resetCollectionFilters").addEventListener("click",clearCollectionFilters);

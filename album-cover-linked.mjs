@@ -6,13 +6,13 @@ const providers={
 };
 function linkedEdition(row){
   try{
-    const url=new URL(row?.link);
+    const url=new URL(row?.link), id=row.editionId??row.id;
     if(url.protocol!=="https:"||url.port||url.username||url.password)return null;
     for(const [provider,rule] of Object.entries(providers)){
       const match=rule.host===url.hostname&&rule.path.exec(url.pathname);
-      if(!match||rule.prefix+match[1]!==row.id)continue;
+      if(!match||rule.prefix+match[1]!==id)continue;
       if(provider!=="spotify"&&(url.search||url.hash))return null;
-      return {id:row.id,provider,link:url.origin+url.pathname};
+      return {id,provider,link:url.origin+url.pathname};
     }
   }catch{}
   return null;

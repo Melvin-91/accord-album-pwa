@@ -1,4 +1,4 @@
-import {linkedCoverPrecheck,planLinkedCover} from "./album-cover-linked.mjs";
+import {linkedCoverPrecheck,planLinkedCover} from "./album-cover-linked.mjs?v=2";
 import {abortable} from "./service-requests.mjs?v=4";
 
 // Compose the exact-link readers and the catalog cache. One short unit at a time;
@@ -101,12 +101,12 @@ export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,n
         const applied=await cache.updateLinkedReference(row.id,candidate.image,expected,()=>{
           const live=current(row.id);
           return !signal.aborted&&live?.revision===row.revision&&live.link===row.link&&live.cover?.kind!=="personal";
-        });
+        },candidate.albumId);
         if(!applied){report("write_skipped",service);continue;}
         completed.set(row.id,row.revision);
         written++;
         report("updated",service);
-        onChange(candidate);
+        onChange({...candidate,albumId:row.id});
       }
       const details={
         ...(unavailable.size?{unavailable:[...unavailable]}:{}),
