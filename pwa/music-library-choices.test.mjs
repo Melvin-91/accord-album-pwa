@@ -207,3 +207,15 @@ test("random proposals use only the filtered non-deferred list and never autopla
   assert.equal(open.hidden, true);
   assert.match(dialog.children[3].textContent, /Nessun album/);
 });
+
+test("bulk outcomes leave a persistent review queue without altering manual preferences",async()=>{
+  const {recordAssociationChecks,libraryChoice}=await import("./music-library-choices.mjs");
+  const source={id:"A".repeat(22),artist:"Fixture",name:"Record",year:"2000"};
+  const initial=createForReview(source);
+  const updated=recordAssociationChecks(initial,"tidal",[{album:source,state:"ambiguous"}],"2026-12-08T10:00:00Z");
+  assert.equal(libraryChoice(updated,source).services.tidal.state,"ambiguous");
+  assert.equal(libraryChoice(updated,source).preferred,"qobuz");
+  assert.equal(libraryChoice(initial,source).services,undefined);
+  assert.deepEqual(libraryChoice(updated,{...source,name:"Changed"}),{});
+  function createForReview(album){return {[album.id]:{source:[album.id,album.artist,album.name,album.year],preferred:"qobuz"}}}
+});

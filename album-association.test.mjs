@@ -536,3 +536,17 @@ test("dialog defers writes until explicit apply and waits for an in-flight read 
     assert.equal(writes, 1);
   } finally { globalThis.document = previous; }
 });
+
+test("automatic links are exact and do not resolve competing editions with uncertain date",async()=>{
+  for(const [records,state] of [
+    [[candidate],"found"],
+    [[candidate,{...candidate,id:"tidal:999",year:null}],"ambiguous"],
+    [[{...candidate,year:null}],"review"],
+    [[{...candidate,year:"1970"}],"review"],
+  ]){
+    const plan=await prepareAssociations([source],{},"tidal",async()=>page(records),undefined,undefined,null,[],{strict:true});
+    assert.equal(plan.rows[0].state,state);
+    const result=associationUpdates(plan,[source],{});
+    assert.equal(Object.keys(result).length,state==="found"?1:0);
+  }
+});

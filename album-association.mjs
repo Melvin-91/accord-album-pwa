@@ -1,8 +1,8 @@
 import { validEdition, sourceIdentity, editionLink } from "./music-continuity.mjs?v=13";
-import { nativeMusicLink, configureMusicAppLink } from "./music-app-links.mjs?v=7";
+import { nativeMusicLink, configureMusicAppLink, webMusicLink } from "./music-app-links.mjs?v=7";
 import { showEditionComparison } from "./edition-comparison.mjs?v=5";
 import { associationCaptions, libraryChoice, manuallyUnavailable, readLibraryChoices,
-  writeLibraryChoice } from "./music-library-choices.mjs?v=2";
+  writeLibraryChoice } from "./music-library-choices.mjs?v=3";
 
 const normalized = (value) => String(value || "").normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
 const identity = (albums) => JSON.stringify(albums.map(album =>
@@ -73,7 +73,7 @@ export function associationLinkId(provider, value) {
 }
 
 export function openEditionChooser({ provider, load, selected, search, query = "", sourceAlbum = null, observed = () => {},
-  searchNow = false, focusLink = false }) {
+  searchNow = false, focusLink = false, inspect=false, editionDetails=()=>null }) {
   const dialog = document.createElement("dialog"); dialog.className="suite-panel"; dialog.setAttribute("aria-label", "Associa edizione");
   const heading = document.createElement("h2"); heading.textContent = `Associa edizione · ${provider.toUpperCase()}`;
   const notice = document.createElement("p");
@@ -137,7 +137,18 @@ export function openEditionChooser({ provider, load, selected, search, query = "
         title.textContent = `${album.artist} · ${album.name} · ${album.year || "Anno sconosciuto"}`;
         const choose = document.createElement("button"); choose.type = "button"; choose.textContent = "Associa questa edizione";
         choose.addEventListener("click", () => { if (dialog.open) { dialog.close(); selected(album); } });
-        row.append(title, choose);
+        row.append(title);
+        if(inspect){
+          const metadata=editionDetails(album),tracks=metadata?.total_tracks??metadata?.track_count;
+          if(Number.isInteger(tracks)&&tracks>0){
+            const detail=document.createElement("p");detail.textContent=tracks+" brani";row.append(detail);
+          }
+          try{
+            const link=document.createElement("a");link.textContent="Controlla nel catalogo";
+            link.href=webMusicLink(album.url);link.target="_blank";link.rel="noopener noreferrer";row.append(link);
+          }catch{}
+        }
+        row.append(choose);
         if (!compare.hidden) {
           const label = document.createElement("label"); label.className = "check suite-comparison-choice";
           const check = document.createElement("input"); check.type = "checkbox"; check.checked = false; check.setAttribute("aria-label", `Confronta edizione — ${album.name}`);
@@ -170,7 +181,7 @@ export function openEditionChooser({ provider, load, selected, search, query = "
   return dialog;
 }
 
-export async function prepareAssociations(albums, links, provider, search, guard = () => {}, progress = () => {}, targetIds = null, unavailableIds = []) {
+export async function prepareAssociations(albums, links, provider, search, guard = () => {}, progress = () => {}, targetIds = null, unavailableIds = [], {strict=false}={}) {
   if (!["spotify", "tidal", "qobuz"].includes(provider)) throw new Error("Scegli Spotify, TIDAL o Qobuz.");
   if (!links || typeof links !== "object" || Array.isArray(links)) throw new Error("Associazioni locali non leggibili.");
   albums = structuredClone(albums); links = structuredClone(links);
@@ -178,7 +189,7 @@ export async function prepareAssociations(albums, links, provider, search, guard
   const targets = identifiers === null ? albums : albums.filter(album => identifiers.has(album.id));
   const rows = [];
   for (const [index, album] of targets.entries()) {
-    guard(); progress(`Ricerca ${index + 1}/${targets.length}: ${album.artist} · ${album.name}`);
+    guard(); progress(`Ricerca ${index + 1}/${targets.length}: ${album.artist} · ${album.name}`,index+1,targets.length);
     const entry = links[album.id];
     if (entry !== undefined && (!entry || typeof entry !== "object" || Array.isArray(entry))) {
       throw new Error("Associazioni locali non leggibili.");
@@ -198,14 +209,16 @@ export async function prepareAssociations(albums, links, provider, search, guard
           row.state = "error"; rows.push(row); break;
         }
         guard();
-        const candidates = new Map();
+        const candidates = new Map(), uncertain = new Set();
         for (const candidate of page.albums) {
           if (!validEdition(provider, candidate.id)) throw new Error("Identita' album del catalogo non valida.");
-          if (normalized(candidate.artist) === normalized(album.artist) && normalized(candidate.name) === normalized(album.name)
-              && (!album.year || !candidate.year || String(album.year) === String(candidate.year))) candidates.set(candidate.id, candidate);
+          if(normalized(candidate.artist)!==normalized(album.artist)||normalized(candidate.name)!==normalized(album.name))continue;
+          if(strict && (!album.year||!candidate.year)){uncertain.add(candidate.id);continue;}
+          if(!album.year||!candidate.year||String(album.year)===String(candidate.year))candidates.set(candidate.id,candidate);
         }
-        row.state = page.complete !== true ? "incomplete" : candidates.size === 1 ? "found"
-          : candidates.size ? "ambiguous" : "missing";
+        const ambiguous=[...uncertain].some(id=>!candidates.has(id));
+        row.state = page.complete !== true ? "incomplete" : candidates.size === 1 && !ambiguous ? "found"
+          : candidates.size > 1 || candidates.size && ambiguous ? "ambiguous" : strict && page.albums.length ? "review" : "missing";
         if (row.state === "found") row.selected = [...candidates.values()][0];
       }
     }
@@ -269,7 +282,7 @@ export function openEditionAssociationDialog({ album, edition, provider, save, o
 }
 
 export function openAssociationDialog({ albums, links, provider, search, guard, save, report, closed, targetIds = null,
-  unavailableIds = [], observed = () => {} }) {
+  unavailableIds = [], observed = () => {}, automatic=false, onStart=()=>{} }) {
   const count = targetIds === null ? albums.length : albums.filter(album => targetIds.includes(album.id)).length;
   const dialog = document.createElement("dialog"); dialog.className="suite-panel";
   const scope = targetIds === null ? `${count} album dell'intera raccolta` : `${count} album nei filtri attivi`;
@@ -282,8 +295,9 @@ export function openAssociationDialog({ albums, links, provider, search, guard, 
   const status = document.createElement("p"); status.setAttribute("role", "status");
   const preview = document.createElement("pre"); preview.className = "association-preview";
   const actions = document.createElement("div"); actions.className = "dialog-actions";
-  const start = document.createElement("button"); start.type = "button"; start.textContent = "Cerca negli album filtrati";
-  const apply = document.createElement("button"); apply.type = "button"; apply.textContent = "Associa corrispondenze"; apply.disabled = true;
+  if(automatic) notice.textContent = scope+". Collego solo una corrispondenza univoca per artista, titolo e anno. I casi dubbi restano nell’elenco Da verificare.";
+  const start = document.createElement("button"); start.type = "button"; start.textContent = automatic ? "Collega la raccolta" : targetIds===null ? "Cerca in tutta la raccolta" : "Cerca negli album filtrati";
+  const apply = document.createElement("button"); apply.type = "button"; apply.textContent = "Associa corrispondenze"; apply.disabled = true; apply.hidden=automatic;
   const cancel = document.createElement("button"); cancel.type = "button"; cancel.textContent = "Annulla"; cancel.className="secondary";
   actions.append(start, apply, cancel);
   const header=document.createElement("div"); header.className="dialog-heading";
@@ -291,8 +305,9 @@ export function openAssociationDialog({ albums, links, provider, search, guard, 
   const body=document.createElement("div"); body.className="suite-panel-body"; body.append(notice,status,preview);
   dialog.append(header,body,actions); document.body.append(dialog);
   let running = false, cancelled = false, plan = null;
+  const controller = new AbortController();
   const check = () => { if (cancelled || !dialog.open) throw new Error("Ricerca annullata: nessuna associazione salvata."); guard(); };
-  const close = () => { cancelled = true; if (!running) dialog.close(); else status.textContent = "Interruzione: attendo la lettura corrente. Nessuna modifica salvata."; };
+  const close = () => { cancelled = true; if(automatic)controller.abort(); if (!running) dialog.close(); else status.textContent = "Interruzione: attendo la lettura corrente. Nessuna modifica salvata."; };
   cancel.addEventListener("click", close); closeButton.addEventListener("click", close);
   dialog.addEventListener("cancel", event => { event.preventDefault(); close(); });
   dialog.addEventListener("close", () => { dialog.remove(); closed(); }, { once: true });
@@ -300,13 +315,20 @@ export function openAssociationDialog({ albums, links, provider, search, guard, 
     if (running) return;
     running = true; start.disabled = true; apply.disabled = true; plan = null;
     try {
-      plan = await prepareAssociations(albums, links, provider, search, check, message => { status.textContent = message; }, targetIds, unavailableIds);
+      check();if(automatic)onStart();
+      plan = await prepareAssociations(albums, links, provider, (album)=>search(album,{signal:controller.signal}), check, (message,done,total) => { status.textContent=automatic?`Album ${done} di ${total}`:message; }, targetIds, unavailableIds, {strict:automatic});
       check();
       observed(plan);
       const found = plan.rows.filter(row => row.state === "found").length;
-      status.textContent = `${found} nuove associazioni su ${plan.rows.length} album. I casi dubbi restano da verificare.`;
-      preview.textContent = plan.rows.map(row => `${row.album.artist} · ${row.album.name}: ${captions[row.state]}`).join("\n");
-      apply.textContent = `Associa ${found} album`; apply.disabled = !found;
+      if(automatic){
+        if(found)save(plan);
+        const needs=plan.rows.filter(row=>["ambiguous","incomplete","review","stale","missing","error"].includes(row.state)).length;
+        status.textContent=`${found===1?"1 nuovo collegamento":found+" nuovi collegamenti"}. ${needs} da verificare. ${count-plan.rows.length} non controllati.`;
+      }else{
+        status.textContent = `${found} nuove associazioni su ${plan.rows.length} album. I casi dubbi restano da verificare.`;
+        preview.textContent = plan.rows.map(row => `${row.album.artist} · ${row.album.name}: ${captions[row.state]}`).join("\n");
+        apply.textContent = `Associa ${found} album`; apply.disabled = !found;
+      }
     } catch (error) {
       status.textContent = `${error.message} Nessuna associazione salvata.`;
       report(status.textContent, true);

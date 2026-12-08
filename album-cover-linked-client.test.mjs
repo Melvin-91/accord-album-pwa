@@ -382,3 +382,24 @@ test("stopping preflight interrupts outstanding work and never starts another ro
   await assert.rejects(pending,{name:"AbortError"});
   assert.deepEqual(starts,[0,1,2,3]);assert.ok(rows.every(r=>r.cover===null));
 });
+
+test("an explicitly associated edition updates the original album card using its own provider ID",async()=>{
+  const {createLinkedCoverBatch}=await import("./album-cover-linked-queue.mjs");
+  const row={id:sid,editionId:"tidal:8",link:"https://tidal.com/browse/album/8",revision:"with-associated-tidal",cover:{kind:"catalog",width:160,height:160}};
+  const attempts=[],updates=[],changes=[];
+  let current=row;
+  const cache={readCatalogReference:async()=>({url:null,sourceId:null}),
+    updateLinkedReference:async(id,url,expected,guard,sourceId)=>{
+      if(!guard())return false;
+      updates.push([id,url,sourceId]);return true;
+    }};
+  const batch=createLinkedCoverBatch({cache,read:async edition=>{
+    attempts.push(edition);return {id:"tidal:8",image:"https://resources.tidal.com/images/sample.png"};
+  },measure:async()=>({width:640,height:640}),current:()=>current,pausedUntil:()=>0});
+  assert.equal((await batch.run([row],{signal:new AbortController().signal,onChange:x=>changes.push(x.albumId)})).written,1);
+  assert.equal(attempts[0].id,"tidal:8");
+  assert.deepEqual(updates,[[sid,"https://resources.tidal.com/images/sample.png","tidal:8"]]);
+  assert.deepEqual(changes,[sid]);
+  current={...row,revision:"association-removed",link:"https://open.spotify.com/album/"+sid};
+  assert.equal((await batch.run([{...row,revision:"fresh-attempt"}],{signal:new AbortController().signal})).written,0);
+});

@@ -85,6 +85,20 @@ export function changeLibraryChoice(values, album, changes, today = localDay()) 
   Object.defineProperty(updated, album.id, { value: row, enumerable: true, writable: true, configurable: true });
   return validateLibraryChoices(updated);
 }
+export function recordAssociationChecks(values,provider,rows,checkedAt=new Date().toISOString()){
+  if(!providers.includes(provider))throw new Error("Servizio musicale non valido.");
+  validateLibraryChoices(values);
+  const updated=structuredClone(values);
+  for(const {album,state} of rows){
+    if(["native","linked","unavailable"].includes(state))continue;
+    if(!Object.hasOwn(associationCaptions,state))throw new Error("Esito dell'associazione non valido.");
+    const row={...libraryChoice(updated,album),source:choiceSource(album)};
+    row.services={...row.services,[provider]:{state,checked_at:checkedAt}};
+    Object.defineProperty(updated,album.id,{value:row,enumerable:true,writable:true,configurable:true});
+  }
+  return validateLibraryChoices(updated);
+}
+
 export function writeLibraryChoice(storage, album, changes) {
   const values = changeLibraryChoice(readLibraryChoices(storage), album, changes);
   storage.setItem(LIBRARY_CHOICES_KEY, JSON.stringify(values));

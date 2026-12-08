@@ -520,7 +520,7 @@ const LINKED_REFERENCE_TTL_MS=24*60*60*1000;
 const usableCoverReference=(row,now)=>row?.linkedUntil==null||
   (Number.isSafeInteger(row.linkedUntil)&&row.linkedUntil>now);
 
-export function createCollectionCoverCache(indexedDB,{now=()=>Date.now()}={}) {
+export function createCollectionCoverCache(indexedDB,{now=()=>Date.now(),allowAlternate=()=>false}={}) {
   let opening;
   async function database() {
     if (!opening) opening = new Promise((resolve, reject) => {
@@ -575,11 +575,19 @@ export function createCollectionCoverCache(indexedDB,{now=()=>Date.now()}={}) {
         request.onerror = () => reject(new Error("Indirizzo copertina non leggibile."));
       });
     },
-    async getCatalogSource(id) {
+    async getCatalogSource(id,{attachedOnly=false}={}) {
       const db = await database();
       return new Promise((resolve,reject) => {
         const request=db.transaction("covers").objectStore("covers").get(id);
-        request.onsuccess=()=>resolve(usableCoverReference(request.result,now())?catalogCoverOrigin(request.result?.url,request.result?.sourceId):null);
+        request.onsuccess=()=>{
+          const row=request.result, alt=row?.alternate;
+          if(alt&&Number.isSafeInteger(alt.linkedUntil)&&alt.linkedUntil>now()&&allowAlternate(id,alt.sourceId)){
+            const image=catalogCoverOrigin(alt.url,alt.sourceId);
+            if(image){resolve(image);return;}
+          }
+          resolve((!attachedOnly||row?.sourceId===id)&&usableCoverReference(row,now())
+            ?catalogCoverOrigin(row?.url,row?.sourceId):null);
+        };
         request.onerror=()=>reject(new Error("Fonte copertina non leggibile."));
       });
     },
@@ -589,12 +597,14 @@ export function createCollectionCoverCache(indexedDB,{now=()=>Date.now()}={}) {
         const request=db.transaction("covers").objectStore("covers").get(id);
         request.onsuccess=()=>resolve({
           url:request.result?.url??null,sourceId:request.result?.sourceId??null,
+          ...(request.result?.alternate?{alternate:request.result.alternate}:{}),
         });
         request.onerror=()=>reject(Error("Indirizzo copertina non leggibile."));
       });
     },
-    async updateLinkedReference(id, url, expected, isCurrent) {
-      if (!catalogCoverOrigin(url,id)||!expected||typeof isCurrent!=="function") return false;
+    async updateLinkedReference(id, url, expected, isCurrent, sourceId=id) {
+      if (!catalogCoverOrigin(url,sourceId)||!expected||typeof isCurrent!=="function"
+          ||(sourceId!==id&&!allowAlternate(id,sourceId))) return false;
       const db=await database();
       return new Promise((resolve,reject) => {
         const transaction=db.transaction("covers","readwrite"), objectStore=transaction.objectStore("covers");
@@ -603,8 +613,17 @@ export function createCollectionCoverCache(indexedDB,{now=()=>Date.now()}={}) {
         request.onsuccess=()=>{
           try {
             const row=request.result;
-            if ((row?.url??null)!==expected.url || (row?.sourceId??null)!==expected.sourceId || !isCurrent()) return;
-            objectStore.put({...row,id,url,sourceId:id,linkedUntil:now()+LINKED_REFERENCE_TTL_MS});
+            if ((row?.url??null)!==expected.url || (row?.sourceId??null)!==expected.sourceId
+                ||JSON.stringify(row?.alternate??null)!==JSON.stringify(expected.alternate??null)||!isCurrent()) return;
+            const linkedUntil=now()+LINKED_REFERENCE_TTL_MS;
+            if(sourceId!==id){
+              if(!allowAlternate(id,sourceId))return;
+              objectStore.put({...row,id,alternate:{url,sourceId,linkedUntil}});
+            }else{
+              const next={...row,id,url,sourceId,linkedUntil};
+              delete next.alternate;
+              objectStore.put(next);
+            }
             changed=true;
           } catch(error){failure=error;transaction.abort();}
         };
