@@ -33,3 +33,57 @@ test("too small, changed revision or edited personal image produce no candidate"
   assert.equal((await run(fixtures[2],{current:r=>({...r,revision:"2"})})).result.status,"changed");
   assert.equal((await run(fixtures[2],{current:r=>({...r,cover:{kind:"personal"}})})).result.status,"changed");
 });
+
+test("batch reports one safe outcome per row; blocked services do not hide already sharp covers",async()=>{
+  const {createLinkedCoverBatch}=await import("./album-cover-linked-queue.mjs");
+  const row=(id,link,cover=null)=>({id,link,cover,revision:"1"});
+  const bad=row(spotify,"https://open.spotify.com/album/"+spotify);
+  const skipped=row("b".repeat(22),"https://open.spotify.com/album/"+"b".repeat(22));
+  const sharp=row("c".repeat(22),"https://open.spotify.com/album/"+"c".repeat(22),{kind:"catalog",width:640,height:640});
+  const personal=row("private","",{kind:"personal"});
+  const absent=row("tidal:9","https://tidal.com/browse/album/9");
+  const ready=row("tidal:8",fixtures[1][2]);
+  const duplicate=row("duplicate","");
+  const rows=[bad,skipped,sharp,personal,absent,ready,duplicate,duplicate];
+  const outcomes=[],reads=[],writes=[];
+  const batch=createLinkedCoverBatch({
+    cache:{
+      readCatalogReference:async()=>null,
+      updateLinkedReference:async(id,_image,_expected,guard)=>{assert(guard());writes.push(id);return true;}
+    },
+    current:id=>rows.find(r=>r.id===id),pausedUntil:()=>0,
+    measure:async()=>({width:640,height:640}),
+    read:async x=>{
+      reads.push(x.id);
+      if(x.id===bad.id)throw Object.assign(Error("do not expose this"),{scope:"linked-album",status:403});
+      if(x.id===absent.id)throw Object.assign(Error("404"),{scope:"linked-album",status:404});
+      return {id:x.id,image:fixtures[1][3]};
+    }
+  });
+  const result=await batch.run(rows,{signal:new AbortController().signal,onResult:(_row,o)=>outcomes.push(o)});
+  assert.deepEqual(result,{status:"partial",written:1,unavailable:["Spotify"],missing:1});
+  assert.deepEqual(outcomes.map(o=>o.status),["provider_failed","not_checked","adequate","personal","edition_missing","updated","duplicate","duplicate"]);
+  assert.equal(outcomes[0].reason,"refused");
+  assert(!JSON.stringify(outcomes).includes("do not expose this"));
+  assert.deepEqual(reads,[bad.id,absent.id,ready.id]);
+  assert.deepEqual(writes,[ready.id]);
+});
+
+test("one exact-album 5xx leaves later editions runnable, two consecutive 5xx stop that catalog",async()=>{
+  const {createLinkedCoverBatch}=await import("./album-cover-linked-queue.mjs");
+  const rows=["1","2","3","4","5","6"].map(n=>({id:"tidal:"+n,link:"https://tidal.com/browse/album/"+n,revision:"1"}));
+  const reads=[], outcomes=[];
+  const batch=createLinkedCoverBatch({
+    cache:{readCatalogReference:async()=>null,updateLinkedReference:async()=>true},
+    pausedUntil:()=>0,current:id=>rows.find(r=>r.id===id),measure:async()=>({width:640,height:640}),
+    read:async({id})=>{
+      reads.push(id);
+      if(id!=="tidal:2")throw Object.assign(Error("upstream"),{scope:"linked-album",status:503});
+      return {id,image:fixtures[1][3]};
+    }
+  });
+  const result=await batch.run(rows,{signal:new AbortController().signal,onResult:(_row,o)=>outcomes.push(o.status)});
+  assert.equal(result.status,"partial");assert.equal(result.written,1);assert.equal(result.temporary,3);
+  assert.deepEqual(reads,rows.slice(0,4).map(r=>r.id));
+  assert.deepEqual(outcomes,["provider_failed","updated","provider_failed","provider_failed","not_checked","not_checked"]);
+});

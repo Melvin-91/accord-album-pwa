@@ -113,7 +113,15 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
     const response = await spotify.fetch("https://accounts.spotify.com/api/token", { method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(params),
       credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal }, false);
-    if (!response.ok) throw new Error(`Accesso Spotify HTTP ${response.status}: ricollega nelle impostazioni.`);
+    if (!response.ok) {
+      const error=new Error(`Accesso Spotify HTTP ${response.status}: ricollega nelle impostazioni.`);
+      if(params.grant_type==="refresh_token"&&response.status===400){
+        const body=await abortable(response.json(),signal).catch(()=>null);
+        signal?.throwIfAborted();
+        if(body?.error==="invalid_grant")error.coverReason="renewal_rejected";
+      }
+      throw error;
+    }
     return abortable(response.json(), signal);
   }
   async function spotifyAccess(signal, { rejectedToken, guard = () => {} } = {}) {
@@ -246,7 +254,7 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
         client_id: clientId, code_verifier: verifier, redirect_uri: redirect }), clientId, revision);
       return true;
     },
-    async linkedCatalogCover(edition, { signal: externalSignal, checkOnly = false } = {}) {
+    async linkedCatalogCover(edition, { signal: externalSignal, checkOnly = false, onPhase = () => {} } = {}) {
       const expected = {
         spotify: /^[A-Za-z0-9]{22}$/, tidal: /^tidal:[1-9][0-9]{0,31}$/,
         qobuz: /^qobuz:[A-Za-z0-9]{1,120}$/,
@@ -266,9 +274,11 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
       let image;
       if (provider === "spotify") {
         const previous = session.getItem("accord-spotify-access-token");
+        onPhase("access");
         const token = await spotifyAccess(signal);
         guard();
         let entry;
+        onPhase("album");
         try {
           entry = await spotifyRead("albums/" + id, token, signal);
         } catch (error) {
@@ -277,9 +287,11 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
               || !session.getItem("accord-spotify-refresh-token")) throw error;
           // The server can reject a token before our local expiration time.
           // Renew the existing session at most once and retry only this exact ID.
+          onPhase("renewal");
           const renewed = await spotifyAccess(signal, { rejectedToken: token, guard });
           guard();
           if (renewed === token) throw error;
+          onPhase("album");
           entry = await spotifyRead("albums/" + id, renewed, signal);
         }
         guard();
@@ -311,16 +323,38 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
         });
         const configured = checkOnly
           ? (storage.getItem(TIDAL_CLIENT)?.trim() || tidalAuth.clientId()) : tidalClientId();
-        const token = await tidalAuth.access(configured, { signal, allowRefresh:!checkOnly, refreshTransport:checkOnly?undefined:transport });
+        const previous = tidalAuth.coverRenewableToken(configured);
+        const access = options => tidalAuth.access(configured,{
+          signal,allowRefresh:!checkOnly,refreshTransport:checkOnly?undefined:transport,...options,
+        });
+        const readExact = async (token) => {
+          guard();
+          onPhase("profile");
+          const profile = await transport.request("users/me", token, { signal });
+          guard();
+          const countryCode = profile.data?.attributes?.country;
+          if (!/^[A-Z]{2}$/.test(countryCode || "")) return null;
+          const params = new URLSearchParams({"filter[id]":id.slice(6),countryCode,include:"artists,coverArt"});
+          onPhase("album");
+          return transport.request("albums?"+params,token,{signal,beforeRead:guard});
+        };
+        onPhase("access");
+        const token=await access();
+        let result;
+        try {
+          result=await readExact(token);
+        } catch(error) {
+          guard();
+          if(checkOnly||!previous||token!==previous||error?.status!==401||
+              !["catalog-profile","linked-album"].includes(error.scope))throw error;
+          onPhase("renewal");
+          const renewed=await access({rejectedToken:token});
+          guard();
+          if(renewed===token)throw error;
+          result=await readExact(renewed);
+        }
         guard();
-        const profile = await transport.request("users/me", token, { signal });
-        guard();
-        const countryCode = profile.data?.attributes?.country;
-        if (!/^[A-Z]{2}$/.test(countryCode || "")) return null;
         const nativeId=id.slice(6);
-        const params = new URLSearchParams({"filter[id]":nativeId,countryCode,include:"artists,coverArt"});
-        const result = await transport.request("albums?"+params,token,{signal,beforeRead:guard});
-        guard();
         const rows = Array.isArray(result?.data) ? result.data : result?.data ? [result.data] : [];
         if (rows.length!==1 || rows[0]?.type!=="albums" || rows[0].id!==nativeId) return null;
         image = tidalCoverUrl(tidalAlbumArtwork([result],{preview:true}).get(id));
