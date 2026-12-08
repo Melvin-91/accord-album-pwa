@@ -180,6 +180,8 @@ export function createTidalTransport({
         const target=new URL(url);
         if(method==="GET"&&target.pathname==="/v2/albums"&&/^[1-9][0-9]{0,31}$/.test(target.searchParams.get("filter[id]")??"")){
           Object.assign(error,{scope:"linked-album",status:result.status});
+        } else if(method==="GET"&&target.pathname==="/v2/users/me"){
+          Object.assign(error,{scope:"catalog-profile",status:result.status});
         }
         throw error;
       }
@@ -379,6 +381,10 @@ export function createTidalAuth({ session, transport, crypto = globalThis.crypto
   }
   return {
     clientId() { return savedSession()?.clientId.trim() || ""; },
+    coverRenewableToken(clientId) {
+      const saved=savedSession();
+      return saved?.refresh_token && saved.clientId.trim()===String(clientId).trim() ? saved.access_token : null;
+    },
     status(clientId) {
       const saved = savedSession();
       const matches = !!saved && saved.clientId.trim() === String(clientId).trim();
@@ -421,13 +427,13 @@ export function createTidalAuth({ session, transport, crypto = globalThis.crypto
         redirect_uri: saved.redirect, code_verifier: saved.verifier, code }), saved.clientId, expectedRevision, expectedSharedRevision);
       return true;
     },
-    async access(clientId, { signal, allowRefresh = true, refreshTransport = transport } = {}) {
+    async access(clientId, { signal, allowRefresh = true, refreshTransport = transport, rejectedToken } = {}) {
       signal?.throwIfAborted();
       clientId = String(clientId).trim();
       const saved = savedSession();
       if (!saved) throw new Error("Accesso TIDAL non attivo: premi Collega TIDAL nelle impostazioni.");
       if (saved.clientId.trim() !== clientId) throw new Error("Client ID cambiato: salva e ricollega TIDAL.");
-      if (saved.expires > now() + 60_000) return saved.access_token;
+      if (saved.access_token !== rejectedToken && saved.expires > now() + 60_000) return saved.access_token;
       if (!saved.refresh_token) throw new Error("Sessione TIDAL scaduta: ricollega l’account.");
       if (!allowRefresh) throw new Error("Sessione TIDAL da rinnovare nella normale app prima del collaudo.");
       if (!refreshing) {

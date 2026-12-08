@@ -17,10 +17,60 @@ function linkedEdition(row){
   }catch{}
   return null;
 }
+// Temporary diagnostic: one already-linked exact edition per requested service.
+// No cache, collection update, telemetry, account selection or new sign-in.
+export async function inspectLinkedCovers(rows,{read,measure,signal}){
+  const editions=new Map();
+  for(const row of rows){
+    const edition=linkedEdition(row);
+    if(edition&&["spotify","tidal"].includes(edition.provider)&&!editions.has(edition.provider)){
+      editions.set(edition.provider,{edition,title:row.title});
+      if(editions.size===2)break;
+    }
+  }
+  const findings=[];
+  for(const provider of ["spotify","tidal"]){
+    signal.throwIfAborted();
+    if(!editions.has(provider)){findings.push({provider,status:"unlinked"});continue;}
+    const {edition,title}=editions.get(provider);
+    let phase="catalog";
+    const note=(status,extra={})=>findings.push({provider,title,status,phase,...extra});
+    try{
+      const data=await read(edition,{signal,onPhase:value=>{phase=value;}});
+      signal.throwIfAborted();
+      if(!data||data.id!==edition.id){note("no_cover");continue;}
+      phase="image";
+      const image=catalogCoverOrigin(data.image,edition.id);
+      if(image?.provider!==provider){note("no_cover");continue;}
+      const size=await measure(image.image,{signal});
+      signal.throwIfAborted();
+      if(!size||!pixels(size)){note("no_cover");continue;}
+      note("ok",{width:size.width,height:size.height});
+    }catch(error){
+      signal.throwIfAborted();
+      const status=error?.coverReason==="renewal_rejected"?"renewal_rejected":
+        error?.name==="TimeoutError"?"timeout":"unavailable";
+      const code=Number.isInteger(error?.status)&&error.status>=400&&error.status<=599?error.status:undefined;
+      note(status,code?{code}:{});
+    }
+  }
+  return findings;
+}
+
 const pixels = cover => {
   const values=[cover?.width,cover?.height];
   return values.every(n=>Number.isSafeInteger(n)&&n>0)?Math.min(...values):null;
 };
+
+// Describe the row without provider calls. Keep these checks in one place.
+export function linkedCoverPrecheck(row,target=500){
+  if(row.cover?.kind==="personal")return "personal";
+  const before=pixels(row.cover);
+  if(row.cover?.kind==="catalog"&&before!==null&&before>=target)return "adequate";
+  if(!linkedEdition(row))return "unknown_link";
+  if(row.cover&&(row.cover.kind!=="catalog"||before===null))return "unmeasured";
+  return null;
+}
 
 // Shared planning/read result for a single already-linked edition.
 // The caller supplies existing provider adapters and a cancellable measurement.

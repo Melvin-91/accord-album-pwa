@@ -1,3 +1,4 @@
+import { inspectLinkedCovers } from "./album-cover-linked.mjs";
 import { createLinkedCoverBatch } from "./album-cover-linked-queue.mjs?v=2";
 import { RECOVERY_KEY, MAX_BACKUP_BYTES, openAlbumRecoveryStorage, recoveryDestination, exportAlbumMusic, inspectAlbumMusic, backupCounts, restoreAlbumMusic } from "./album-music-backup.mjs?v=1";
 import {suiteFeedback,suiteSyncState,suiteConfirm,suiteInformation,installSuiteUpdate} from "./suite-interactions.mjs?v=2";
@@ -133,7 +134,7 @@ function report(message, error = false, state = error ? "error" : "info") {
   }
 }
 async function services() {
-  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=28")
+  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=29")
     .then(({ createCollectionServices }) => createCollectionServices({
       storage: localStorage, session: sessionStorage, pageUrl: location.href }));
   return servicesPromise;
@@ -1646,14 +1647,91 @@ function mountLinkedCoverSearch() {
   if(!host||albumRecoveryProfile())return;
   const button=node("button","Cerca copertine",{type:"button",class:"secondary","data-command-icon":"album"});
   const status=node("p","",{role:"status"});
-  host.prepend(button,status);
-  let liveRun;
+  const report=node("details");
+  report.hidden=true;
+  const reportSummary=node("summary","Dettaglio copertine");
+  const groups=node("div");
+  report.append(reportSummary,groups);
+  host.prepend(button,status,report);
+  let liveRun,probe;
+  button.disabled=true; // Preview only: no batch can run in this build.
+  status.textContent="Scansione completa disattivata in questa prova.";
+  const check=node("button","Verifica solo Spotify e TIDAL",{type:"button",class:"secondary","data-command-icon":"album"});
+  const checkStatus=node("p","",{role:"status"});
+  report.after(check,checkStatus);
+  check.addEventListener("click",async()=>{
+    if(!store||liveRun||probe)return;
+    const controller=new AbortController();probe=controller;
+    check.disabled=true;
+    checkStatus.textContent="Controllo di un album per servizio. Nessuna copertina verrà salvata.";
+    try{
+      const rows=store.state.albums.map(album=>({id:album.id,link:album.url,title:album.name}));
+      const outcomes=await inspectLinkedCovers(rows,{signal:controller.signal,measure,
+        read:async(edition,options)=>(await services()).linkedCatalogCover(edition,options)});
+      const list=node("ul");
+      const phases={access:"collegamento",album:"edizione",profile:"profilo",image:"immagine",renewal:"rinnovo"};
+      for(const row of outcomes){
+        const provider=row.provider==="spotify"?"Spotify":"TIDAL";
+        const detail=row.status==="ok"?row.width+" × "+row.height+" px":
+          row.status==="unlinked"?"nessuna edizione collegata":
+          row.status==="renewal_rejected"?"rinnovo rifiutato":
+          row.status==="timeout"?"tempo scaduto":
+          row.status==="no_cover"?"nessuna copertina verificata":
+          "controllo non riuscito";
+        const where=row.status==="ok"||row.status==="unlinked"?"":" ("+(phases[row.phase]??"catalogo")+(row.code?", "+row.code:"")+")";
+        list.append(node("li",provider+(row.title?" · "+row.title:"")+": "+detail+where));
+      }
+      checkStatus.replaceChildren(document.createTextNode("Verifica conclusa. Nessuna copertina salvata."));
+      checkStatus.after(list);
+    }catch{if(!controller.signal.aborted)checkStatus.textContent="Verifica interrotta. Nessuna copertina salvata.";}
+
+  });
+  window.addEventListener("pagehide",()=>probe?.abort(),{once:true});
+  const reasons={
+    unknown_link:"Collegamento all’edizione non riconosciuto",
+    unmeasured:"Qualità della copertina attuale non verificata",
+    duplicate:"Edizione duplicata nella raccolta",
+    not_checked:"Non controllato dopo un errore del catalogo",
+    deferred:"Catalogo temporaneamente in pausa",
+    edition_missing:"Edizione non trovata nel catalogo",
+    missing_art:"Il catalogo non ha fornito una copertina verificabile",
+    wrong_edition:"La copertina è di un’altra edizione",
+    untrusted_art:"Fonte della copertina non verificata",
+    unsuitable_art:"Nessuna copertina più nitida verificata",
+    changed:"Album modificato durante la ricerca",
+    write_skipped:"Aggiornamento non salvato",
+    interrupted:"Non controllato: ricerca interrotta"
+  };
+  function renderCoverReport(rows,outcomes){
+    const labels=["Aggiornate","Già a posto o mantenute","Ancora da verificare"];
+    const buckets=[[],[],[]];
+    for(const row of rows){
+      const {status:outcome,service,reason}=outcomes.get(row)??{status:"interrupted"};
+      const name=[row.artist,row.title].filter(Boolean).join(" · ")||"Album senza titolo";
+      if(outcome==="updated"){buckets[0].push(name+(service?" ("+service+")":""));continue;}
+      const kept={personal:"Copertina personale",adequate:"Già nitida",previous:"Aggiornata in una ricerca precedente"};
+      if(Object.hasOwn(kept,outcome)){buckets[1].push(name+": "+kept[outcome]);continue;}
+      const failure={access:"Accesso non riuscito",renewal_rejected:"Il catalogo ha rifiutato il rinnovo dell’accesso",refused:"Richiesta rifiutata dal catalogo",timeout:"Il catalogo non ha risposto in tempo",temporarily_unavailable:"Errore temporaneo su questa edizione"};
+      const why=outcome==="provider_failed"?(failure[reason]??"Errore durante il controllo: causa non identificata"):
+        (reasons[outcome]??"Esito non verificato");
+      buckets[2].push(name+": "+why+(service?" ("+service+")":""));
+    }
+    groups.replaceChildren(...buckets.map((entries,index)=>{
+      const section=node("details");
+      section.append(node("summary",labels[index]+": "+entries.length));
+      if(entries.length){const list=node("ul");list.append(...entries.map(entry=>node("li",entry)));section.append(list);}
+      return section;
+    }));
+    report.hidden=false;
+    reportSummary.textContent=labels[2]+": "+buckets[2].length+" · Dettaglio copertine";
+    return buckets.map(entries=>entries.length);
+  }
   function rowFor(album) {
     if(!album)return null;
     const artKey=scoutIdentity(album.artist,album.name);
     const personal=()=>validPersonalCover(readPersonalCovers(localStorage)[artKey]);
     const privateArt=personal();
-    return {id:album.id,link:album.url,revision:JSON.stringify([album,privateArt]),cover:privateArt?{kind:"personal"}:null};
+    return {id:album.id,artist:album.artist,title:album.name,link:album.url,revision:JSON.stringify([album,privateArt]),cover:privateArt?{kind:"personal"}:null};
   }
   const current=id=>rowFor(store?.state.albums.find(album=>album.id===id));
   const measure=async(source,{signal})=>{
@@ -1676,7 +1754,7 @@ function mountLinkedCoverSearch() {
     for(const album of store.state.albums.slice()){
       signal.throwIfAborted();
       const row=rowFor(album);
-      if(row.cover?.kind==="personal")continue;
+      if(row.cover?.kind==="personal"){rows.push(row);continue;}
       const linked=await covers.getCatalogSource(row.id);
       const old=await covers.get(row.id);
       const knownUrl=linked?.image ?? await covers.getUrl(row.id);
@@ -1696,22 +1774,29 @@ function mountLinkedCoverSearch() {
     return rows;
   };
   button.addEventListener("click",async()=>{
-    if(!store||liveRun)return;
+    if(!store||liveRun||button.disabled)return;
     if(navigator.onLine===false){status.textContent="Nessuna connessione. Le copertine attuali restano.";return;}
     const controller=new AbortController();liveRun=controller;
     status.textContent="Ricerca copertine in corso.";button.disabled=true;
+    groups.replaceChildren();report.open=false;report.hidden=true;
+    let rows=[];
+    const outcomes=new Map();
     try{
-      const rows=await readyRows(controller.signal);
-      const done=await batch.run(rows,{signal:controller.signal,onChange:change=>{
+      rows=await readyRows(controller.signal);
+      const done=await batch.run(rows,{signal:controller.signal,onResult:(row,result)=>outcomes.set(row,result),onChange:change=>{
         const art=document.querySelector('.album-card[data-id="'+CSS.escape(change.albumId)+'"] .artwork img[data-id]');
         void showLinkedArtwork(art).catch(()=>{});
       }});
       const details=[];
-      if(done.unavailable?.length)details.push("Non disponibili: "+done.unavailable.join(", ")+".");
+      if(done.unavailable?.length)details.push("Controllo interrotto per: "+done.unavailable.join(", ")+".");
       if(done.deferred?.length)details.push("In pausa: "+done.deferred.join(", ")+".");
       if(done.missing)details.push("Edizioni non trovate: "+done.missing+".");
-      status.textContent=["Copertine aggiornate: "+done.written+".",...details].join(" ");
-    }catch{if(!controller.signal.aborted)status.textContent="Ricerca copertine interrotta.";}
+      const [,kept]=renderCoverReport(rows,outcomes);
+      status.textContent=["Copertine aggiornate: "+done.written+". Già a posto o mantenute: "+kept+".",...details].join(" ");
+    }catch{if(!controller.signal.aborted){
+      status.textContent="Ricerca copertine interrotta.";
+      if(rows.length)renderCoverReport(rows,outcomes);
+    }}
     finally{if(liveRun===controller){liveRun=null;button.disabled=false;}}
   });
   window.addEventListener("pagehide",()=>liveRun?.abort(),{once:true});

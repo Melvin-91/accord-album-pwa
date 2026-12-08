@@ -143,7 +143,7 @@ test("read-only TIDAL check does not repeat the GET after a transient server err
  await assert.rejects(readOnly.linkedCatalogCover({provider:"tidal",id:"tidal:1550545"},{checkOnly:true}));
  assert.equal(liveAttempts,1);assert.equal(calls.length,0);assert.equal(service.provider,"spotify");
 });
-test("only exact catalog endpoint failures are tagged for linked-cover queue",async()=>{
+test("profile failures cannot mislabel an edition as missing",async()=>{
   for(const [provider,id] of [["spotify",sid],["tidal","tidal:8"],["qobuz","qobuz:abc"]]){
     const {service,calls}=setup(provider,u=>u.pathname.endsWith("/users/me")
       ? {data:{attributes:{country:"IT"}}}
@@ -152,7 +152,7 @@ test("only exact catalog endpoint failures are tagged for linked-cover queue",as
     assert.equal(calls.length,provider==="tidal"?2:1);
   }
   const {service,calls}=setup("tidal",()=>new Response("{}",{status:404}));
-  await assert.rejects(service.linkedCatalogCover({provider:"tidal",id:"tidal:8"}),e=>!e.scope);
+  await assert.rejects(service.linkedCatalogCover({provider:"tidal",id:"tidal:8"}),{status:404,scope:"catalog-profile"});
   assert.equal(calls.length,1);
 });
 test("linked TIDAL renews an expired existing session while Spotify is selected, without switching",async()=>{
@@ -244,3 +244,49 @@ for(const mode of ["denied","repeat401","alreadyRenewed","accountChanged","noRef
     if(mode==="accountChanged")assert.equal(disk.getItem("accord-spotify-access-token"),"test-access");
   });
 }
+
+for(const site of ["profile","album","refused","noRefresh","checkOnly","repeat401","alreadyRenewed"]){
+  test("linked TIDAL bounded renewal for "+site,async()=>{
+    const exact=site==="checkOnly"?"1550545":"8";
+    const {service,calls,disk}=setup("spotify",(u,options)=>{
+      if(u.pathname==="/v1/oauth2/token"){
+        assert.equal(options.body.get("grant_type"),"refresh_token");
+        return {access_token:"renewed",expires_in:3600};
+      }
+      const bearer=options.headers.Authorization;
+      if(u.pathname==="/v2/users/me"){
+        if(site!=="album"&&(bearer==="Bearer test-access"||["repeat401","alreadyRenewed"].includes(site)))
+          return new Response(null,{status:site==="refused"?403:401});
+        return {data:{attributes:{country:"IT"}}};
+      }
+      assert.equal(u.pathname,"/v2/albums");
+      assert.equal(u.searchParams.get("filter[id]"),exact);
+      if(site==="album"&&bearer==="Bearer test-access")return new Response(null,{status:401});
+      assert.equal(bearer,"Bearer renewed");
+      return {data:[]};
+    });
+    const saved=JSON.parse(disk.getItem("accord-tidal-token-v1"));
+    if(site!=="noRefresh")saved.refresh_token="fixture-refresh";
+    if(site==="alreadyRenewed")saved.expires=1;
+    disk.setItem("accord-tidal-token-v1",JSON.stringify(saved));
+    const lookup=service.linkedCatalogCover({provider:"tidal",id:"tidal:"+exact},{checkOnly:site==="checkOnly"});
+    if(["profile","album"].includes(site))assert.equal(await lookup,null);
+    else await assert.rejects(lookup,new RegExp("HTTP "+(site==="refused"?403:401)));
+    assert.equal(calls.filter(u=>u.pathname==="/v1/oauth2/token").length,
+      ["profile","album","repeat401","alreadyRenewed"].includes(site)?1:0);
+    assert.equal(calls.filter(u=>u.pathname==="/v2/albums").length,site==="album"?2:site==="profile"?1:0);
+    assert.equal(service.provider,"spotify");
+  });
+}
+
+test("Spotify distinguishes an explicitly rejected session refresh without leaking its body",async()=>{
+  const {service,calls,disk}=setup("tidal",u=>{
+    assert.equal(u.pathname,"/api/token");
+    return new Response(JSON.stringify({error:"invalid_grant",error_description:"not for display"}),{status:400});
+  });
+  disk.setItem("accord-spotify-token-expires","1");
+  disk.setItem("accord-spotify-refresh-token","fixture-refresh");
+  await assert.rejects(service.linkedCatalogCover({provider:"spotify",id:sid}),
+    e=>e.coverReason==="renewal_rejected"&&!e.message.includes("not for display"));
+  assert.equal(calls.length,1);
+});
