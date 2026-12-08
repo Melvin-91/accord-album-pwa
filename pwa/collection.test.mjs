@@ -1660,7 +1660,7 @@ test("the active shell contains only collection workflows and precaches its comp
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   const html = read("index.html"), app = read("collection-app.mjs"), sw = read("sw.js");
   assertAlbumEntryCached(html, sw);
-  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=28">/);
+  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=29">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/physical-collection\.css\?v=3">/);
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
   assert.match(html, /id="duplicates"/); assert.match(html, /Content-Security-Policy/);
@@ -1814,4 +1814,45 @@ test("Album metadata editor saves listening state and rating atomically with not
   assert.equal(store.updateMetadata(fresh, { rating: null }), true);
   assert.equal(store.state.albums[0].rating, null);
   assert.deepEqual(store.state.base, [saved]);
+});
+
+
+test("Album Spotify edition search paginates at the development-mode limit", async () => {
+  const disk = storage({ "accord-music-service-v1": "spotify",
+    "accord-spotify-client-id": "synthetic-client",
+    "accord-spotify-token-client-id": "synthetic-client", "accord-spotify-access-token": "synthetic-token",
+    "accord-spotify-token-expires": String(Date.now() + 3600000) });
+  const calls = [];
+  let size = 22, clock = Date.now();
+  const client = createCollectionServices({ storage: disk, session: storage(), pageUrl: "https://example.test/pwa/",
+    spotifyTiming: { now: () => clock, wait: async (delay) => { clock += delay; } },
+    fetch: async (value) => {
+      const url = new URL(value);
+      assert.equal(url.origin + url.pathname, "https://api.spotify.com/v1/search");
+      const limit = Number(url.searchParams.get("limit"));
+      const offset = Number(url.searchParams.get("offset"));
+      calls.push([limit, offset]);
+      if (limit > 10) return new Response(JSON.stringify({error:{status:400,message:"Invalid limit"}}), { status: 400 });
+      const items = Array.from({length: Math.min(limit, size - offset)}, (_, i) => {
+        const id = (i + offset + 1).toString().padStart(22, "0");
+        return {id, name:"Edizione " + id, album_type:"album", artists:[{name:"Artista sintetico"}],
+          release_date:"2020", external_urls:{ spotify:"https://open.spotify.com/album/" + id }};
+      });
+      return new Response(JSON.stringify({albums:{offset,total:size,items,next:offset+items.length < size ? "next" : null}}),
+        {headers:{"Cache-Control":"no-store"}});
+    } });
+  const full = await client.search("Edizione", {withCompleteness:true});
+  assert.equal(full.albums.length, 22);
+  assert.equal(full.complete, true);
+  assert.deepEqual(calls, [[10,0],[10,10],[10,20]]);
+  size = 31; calls.length = 0;
+  const bounded = await client.search("Altra edizione", {withCompleteness:true});
+  assert.equal(bounded.albums.length, 30);
+  assert.equal(bounded.complete, false);
+  assert.deepEqual(calls, [[10,0],[10,10],[10,20]]);
+  size = 2; calls.length = 0;
+  const short = await client.search("Pochi risultati", {withCompleteness:true});
+  assert.equal(short.albums.length, 2);
+  assert.equal(short.complete,true);
+  assert.deepEqual(calls, [[10,0]]);
 });

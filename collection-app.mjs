@@ -150,7 +150,7 @@ function report(message, error = false, state = error ? "error" : "info") {
   }
 }
 async function services() {
-  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=34")
+  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=35")
     .then(({ createCollectionServices }) => createCollectionServices({
       storage: localStorage, session: sessionStorage, pageUrl: location.href }));
   return servicesPromise;
@@ -546,7 +546,7 @@ async function showLinkedArtwork(image) {
     else if(source.provider==="tidal")link.append(
       node("img","",{src:new URL("tidal-wide-white-rgb.png",assets).href,alt:"TIDAL",width:"66"}));
     else link.textContent=service;
-    art.after(link);
+    art.parentElement.append(link);
   }
 }
 const coverObserver = new IntersectionObserver((entries) => {
@@ -932,7 +932,9 @@ function albumCard(album, favorite, duration) {
   if (duration) metadata.append(node("span", durationText(duration), {
     class: "album-duration", "aria-label": `Durata: ${durationText(duration)}`,
   }));
-  card.append(artwork, node("h2", album.name, {class:"suite-album-title",title:album.name}), node("p", album.artist), metadata);
+  const artworkFrame = node("div", "", { class: "album-artwork-frame" });
+  artworkFrame.append(artwork);
+  card.append(artworkFrame, node("h2", album.name, {class:"suite-album-title",title:album.name}), node("p", album.artist), metadata);
   const stateLine = node("div", "", { class: "album-state-line" });
   const currentState = node("span", states[album.status], { class: "album-listening-state" });
   currentState.prepend(stateIcon(album.status));
@@ -1537,16 +1539,22 @@ async function reviewCollectionAssociations(){
   const preferred=coverService();
   const client=await services();
   const list=node("div"),status=node("p","",{role:"status"}),more=node("button","Mostra altri album",{type:"button",class:"secondary"});
+  const catalog=node("select","",{"aria-label":"Servizio da verificare"});
+  for(const provider of [preferred,...CATALOGS.filter(item=>item!==preferred)])
+    catalog.append(node("option",musicServiceName(provider),{value:provider}));
+  catalog.value=preferred;
+  const catalogLabel=node("label","Servizio da verificare");
+  catalogLabel.append(catalog);
   let limit=30;
   const draw=()=>{
     const choices=readLibraryChoices(localStorage);
-    const providers=[preferred,...CATALOGS.filter(item=>item!==preferred)];
-    const all=providers.flatMap(provider=>store.state.albums.flatMap(album=>{
+    const provider=catalog.value;
+    const all=store.state.albums.flatMap(album=>{
       const state=libraryChoice(choices,album).services?.[provider]?.state;
       return coverProviderFromId(album.id)!==provider&&!safeCoverEdition(album,provider)&&linkReviewStates.has(state)
         ?[{album,provider,state}]:[];
-    }));
-    status.textContent=all.length?all.length+" collegamenti da verificare.":"Nessun collegamento da verificare.";
+    });
+    status.textContent=all.length?all.length+" collegamenti da verificare.":"Nessun collegamento da verificare su "+musicServiceName(provider)+".";
     const rows=all.slice(0,limit).map(({album,provider,state})=>{
       const title=album.artist+" · "+album.name;
       const button=node("button","Verifica",{type:"button",class:"secondary","aria-label":"Verifica "+title+" su "+musicServiceName(provider)});
@@ -1587,7 +1595,8 @@ async function reviewCollectionAssociations(){
     list.replaceChildren(...rows);more.hidden=all.length<=limit;
   };
   more.addEventListener("click",()=>{limit+=30;draw()});
-  draw();await choice("Collegamenti da verificare",[status,list,more],[["close","Chiudi"]]);
+  catalog.addEventListener("change",()=>{limit=30;draw()});
+  draw();await choice("Collegamenti da verificare",[catalogLabel,status,list,more],[["close","Chiudi"]]);
   render();
 }
 function mountCollectionAssociationTools(){
