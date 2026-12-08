@@ -1972,7 +1972,7 @@ test("offline shell versions include every local module and responsive dialogs k
   assertAlbumImportCached(active, sw, "collection-sync.mjs");
   assertAlbumImportCached(active, sw, "collection-qol.mjs");
   assertAlbumImportCached(active, sw, "collection-store.mjs");
-  for (const file of ["collection.css?v=27", "physical-collection.css?v=3"]) {
+  for (const file of ["collection.css?v=28", "physical-collection.css?v=3"]) {
     assert.ok(html.includes(file));
     assert.ok(sw.includes(file));
   }

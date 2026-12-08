@@ -202,8 +202,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflo
 .qol-physical-scout a{display:block}.qol-physical-art{grid-area:options}.qol-physical-scout summary,.qol-physical-art summary{font-size:.8rem;color:var(--muted);min-height:40px;cursor:pointer}.qol-toolbar>a{margin-left:auto}
 
 /* Collection-first: only the controls needed to browse are visible by default. */
-[data-accord-suite][data-accord-app=album] .collection-compact-heading{justify-content:space-between;align-items:baseline;text-align:left;gap:12px;padding:4px 0 12px}
-[data-accord-suite][data-accord-app=album] .collection-compact-heading h2{font-size:clamp(1.4rem,4vw,1.75rem);font-weight:500;letter-spacing:-.035em;margin:0;text-align:left}
+[data-accord-suite][data-accord-app=album] .collection-compact-heading{justify-content:space-between;align-items:center;text-align:left;gap:12px;padding:4px 0 12px}
+[data-accord-suite][data-accord-app=album] .collection-compact-heading #collectionTitle{font-size:clamp(1.4rem,4vw,1.75rem);font-weight:500;letter-spacing:-.035em;margin:0;text-align:left}
 [data-accord-suite] .collection-compact-heading #count{margin:0;text-align:right;font-size:.75rem}
 [data-accord-suite] .collection-visually-hidden{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 [data-accord-suite] #filters{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;margin-bottom:12px}
@@ -307,3 +307,12 @@ html[data-accord-app="album"]{scroll-padding-top:calc(52px + env(safe-area-inset
 [data-accord-suite] #collectionTools .suite-tool-list>details{padding-block:0}
 [data-accord-suite] #collectionTools .suite-tool-list>details>summary{min-height:44px}
 [data-accord-suite] #collectionTools .suite-tool-list>details>summary::after{color:inherit}
+
+/* Direct card actions. Keep a native selection entry for keyboard and VoiceOver. */
+[data-accord-suite] #qolMulti{flex:none;width:44px;min-width:44px;min-height:44px;margin:0;padding:0;display:grid;place-items:center}
+[data-accord-suite] .collection-compact-heading #count{margin-inline-start:auto}
+.album-card[data-selectable-album]{cursor:pointer}
+.album-card[data-album-selected]{outline:2px solid var(--accent);outline-offset:2px}
+@media (pointer:coarse){
+  .album-card[data-selectable-album] :is(.artwork,.suite-album-title,.album-metadata,.album-state-line){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+}
