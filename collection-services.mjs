@@ -1,4 +1,4 @@
-import { createSpotifyJsonReader, createSpotifyTransport, spotifyAlbumSearchRecords, spotifyRedirectUriForPage } from "./core.mjs?v=54";
+import { createSpotifyJsonReader, createSpotifyTransport, readSpotifySearchPages, spotifyAlbumSearchRecords, spotifyRedirectUriForPage } from "./core.mjs?v=54";
 import { createMusicServiceGate, createTidalAuth, createTidalTransport, tidalAlbumRecords, tidalAlbumArtwork,
   tidalAlbumId, tidalResources } from "./tidal.mjs?v=22";
 import { createQobuzClient, qobuzAlbumId, qobuzCredentials, qobuzCoverUrl } from "./qobuz.mjs?v=13";
@@ -603,7 +603,10 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
           ? [["artist", criteria.artist], ["album", criteria.title]].filter(([, term]) => term)
             .map(([field, term]) => `${field}:${JSON.stringify(term)}`).join(" ")
           : query;
-        const result = await spotifyRead(id ? `albums/${id}` : `search?${new URLSearchParams({ q: scopedQuery, type: "album", limit: "30" })}`, token, signal);
+        const result = id
+          ? await spotifyRead(`albums/${id}`, token, signal)
+          : await readSpotifySearchPages({ q: scopedQuery, type: "album", limit: "30" },
+            path => spotifyRead(path, token, signal));
         if (!id && !Array.isArray(result.albums?.items)) throw new Error("Ricerca Spotify non leggibile.");
         const entries = id ? [result] : result.albums.items;
         complete = id !== null || Number.isSafeInteger(result.albums.total)
