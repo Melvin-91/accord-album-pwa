@@ -1,6 +1,6 @@
 import { createSpotifyJsonReader, createSpotifyTransport, spotifyAlbumSearchRecords, spotifyRedirectUriForPage } from "./core.mjs?v=54";
 import { createMusicServiceGate, createTidalAuth, createTidalTransport, tidalAlbumRecords, tidalAlbumArtwork,
-  tidalAlbumId, tidalResources } from "./tidal.mjs?v=20";
+  tidalAlbumId, tidalResources } from "./tidal.mjs?v=21";
 import { createQobuzClient, qobuzAlbumId, qobuzCredentials, qobuzCoverUrl } from "./qobuz.mjs?v=13";
 import { abortable } from "./service-requests.mjs?v=4";
 import { catalogTarget, readAlbumDuration } from "./music-completion.mjs?v=7";
@@ -116,18 +116,19 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
     if (!response.ok) throw new Error(`Accesso Spotify HTTP ${response.status}: ricollega nelle impostazioni.`);
     return abortable(response.json(), signal);
   }
-  async function spotifyAccess(signal) {
+  async function spotifyAccess(signal, { rejectedToken, guard = () => {} } = {}) {
     signal?.throwIfAborted();
+    guard();
     const { clientId } = spotifySettings(), bound = session.getItem("accord-spotify-token-client-id");
     if (bound && bound !== clientId) throw new Error("Client ID Spotify cambiato: ricollega l'account.");
     const access = session.getItem("accord-spotify-access-token");
-    if (access && Number(session.getItem("accord-spotify-token-expires")) > Date.now() + 60_000) return access;
+    if (access && access !== rejectedToken && Number(session.getItem("accord-spotify-token-expires")) > Date.now() + 60_000) return access;
     const refresh = session.getItem("accord-spotify-refresh-token");
     if (!clientId || !refresh) throw new Error("Accesso Spotify non attivo: premi Collega Spotify nelle impostazioni.");
     if (!spotifyRefreshing) {
       const revision = accountRevision();
       spotifyRefreshing = spotifyToken({ grant_type: "refresh_token", refresh_token: refresh, client_id: clientId }, signal)
-        .then((value) => { signal?.throwIfAborted(); return storeSpotify(value, clientId, revision); })
+        .then((value) => { signal?.throwIfAborted(); guard(); return storeSpotify(value, clientId, revision); })
         .finally(() => { spotifyRefreshing = null; });
     }
     return abortable(spotifyRefreshing, signal);
@@ -264,9 +265,23 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
       guard();
       let image;
       if (provider === "spotify") {
+        const previous = session.getItem("accord-spotify-access-token");
         const token = await spotifyAccess(signal);
         guard();
-        const entry = await spotifyRead("albums/" + id, token, signal);
+        let entry;
+        try {
+          entry = await spotifyRead("albums/" + id, token, signal);
+        } catch (error) {
+          guard();
+          if (error?.scope !== "linked-album" || error.status !== 401 || token !== previous
+              || !session.getItem("accord-spotify-refresh-token")) throw error;
+          // The server can reject a token before our local expiration time.
+          // Renew the existing session at most once and retry only this exact ID.
+          const renewed = await spotifyAccess(signal, { rejectedToken: token, guard });
+          guard();
+          if (renewed === token) throw error;
+          entry = await spotifyRead("albums/" + id, renewed, signal);
+        }
         guard();
         if (entry?.id !== id) return null;
         const variants = (Array.isArray(entry.images) ? entry.images : []).slice(0,20)
@@ -296,7 +311,7 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
         });
         const configured = checkOnly
           ? (storage.getItem(TIDAL_CLIENT)?.trim() || tidalAuth.clientId()) : tidalClientId();
-        const token = await tidalAuth.access(configured, { signal, allowRefresh:!checkOnly });
+        const token = await tidalAuth.access(configured, { signal, allowRefresh:!checkOnly, refreshTransport:checkOnly?undefined:transport });
         guard();
         const profile = await transport.request("users/me", token, { signal });
         guard();
