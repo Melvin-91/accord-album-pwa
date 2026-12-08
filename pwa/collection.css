@@ -279,3 +279,18 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflo
   min-height: 28px; margin-block: 4px; padding: 2px 6px; border-radius: 4px;
   color: #fff; background: #171717; text-decoration: none; }
 .linked-cover-source img { display: block; height: auto; }
+
+/* Cover progress and results belong to the preceding standard tool row. */
+#collectionTools .cover-search-feedback{padding:10px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#collectionTools .cover-search-feedback>p{margin:0 0 8px}
+#collectionTools .cover-search-feedback>details{margin-top:8px}
+
+/* Only the browse shortcuts follow the scroll; collection heading and chips do not. */
+html[data-accord-app="album"]{scroll-padding-top:calc(52px + env(safe-area-inset-top, 0px))}
+[data-accord-app="album"] #collection > #filters.suite-browse-controls{
+  position:sticky;
+  top:env(safe-area-inset-top, 0px);
+  z-index:4;
+  background:var(--bg);
+  box-shadow:0 6px 0 var(--bg),0 -6px 0 var(--bg);
+}
