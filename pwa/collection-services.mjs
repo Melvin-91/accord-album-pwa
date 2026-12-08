@@ -85,8 +85,9 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
     }
     return id;
   }
+  const spotifyClientId = () => (storage.getItem("accord-spotify-client-id") || "").trim();
   function spotifySettings() {
-    const clientId = (storage.getItem("accord-spotify-client-id") || "").trim();
+    const clientId = spotifyClientId();
     const expected = spotifyRedirectUriForPage(pageUrl);
     const saved = storage.getItem("accord-spotify-redirect-uri") || expected;
     const redirectUri = saved === new URL("index.html", expected).href ? expected : saved;
@@ -115,10 +116,13 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
       credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", signal }, false);
     if (!response.ok) {
       const error=new Error(`Accesso Spotify HTTP ${response.status}: ricollega nelle impostazioni.`);
-      if(params.grant_type==="refresh_token"&&response.status===400){
-        const body=await abortable(response.json(),signal).catch(()=>null);
-        signal?.throwIfAborted();
-        if(body?.error==="invalid_grant")error.coverReason="renewal_rejected";
+      if(params.grant_type==="refresh_token"){
+        error.coverReason="renewal_unavailable";
+        if(response.status===400){
+          const body=await abortable(response.json(),signal).catch(()=>null);
+          signal?.throwIfAborted();
+          if(body?.error==="invalid_grant")error.coverReason="renewal_rejected";
+        }
       }
       throw error;
     }
@@ -127,12 +131,16 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
   async function spotifyAccess(signal, { rejectedToken, guard = () => {} } = {}) {
     signal?.throwIfAborted();
     guard();
-    const { clientId } = spotifySettings(), bound = session.getItem("accord-spotify-token-client-id");
-    if (bound && bound !== clientId) throw new Error("Client ID Spotify cambiato: ricollega l'account.");
+    // A redirect URI is required for a new OAuth login, not for an existing
+    // bearer token or a PKCE refresh. Keep the existing client binding check.
+    const clientId = spotifyClientId(), bound = session.getItem("accord-spotify-token-client-id");
+    if (bound && bound !== clientId) throw Object.assign(new Error("Client ID Spotify cambiato: ricollega l'account."),
+      {coverReason:"session_mismatch"});
     const access = session.getItem("accord-spotify-access-token");
     if (access && access !== rejectedToken && Number(session.getItem("accord-spotify-token-expires")) > Date.now() + 60_000) return access;
     const refresh = session.getItem("accord-spotify-refresh-token");
-    if (!clientId || !refresh) throw new Error("Accesso Spotify non attivo: premi Collega Spotify nelle impostazioni.");
+    if (!clientId || !refresh) throw Object.assign(new Error("Accesso Spotify non attivo: premi Collega Spotify nelle impostazioni."),
+      {coverReason:"session_missing"});
     if (!spotifyRefreshing) {
       const revision = accountRevision();
       spotifyRefreshing = spotifyToken({ grant_type: "refresh_token", refresh_token: refresh, client_id: clientId }, signal)

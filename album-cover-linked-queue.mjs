@@ -64,7 +64,7 @@ export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,n
           }
           if(service)unavailable.add(service);
           const scoped=["linked-album","catalog-profile"].includes(e?.scope);
-          const reason=e?.coverReason==="renewal_rejected"?"renewal_rejected":
+          const reason=["session_missing","session_mismatch","renewal_rejected","renewal_unavailable"].includes(e?.coverReason)?e.coverReason:
             scoped&&e.status===401?"access":
             scoped&&e.status===403?"refused":
             e?.name==="TimeoutError"?"timeout":"unknown";
