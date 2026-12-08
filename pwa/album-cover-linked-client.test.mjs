@@ -403,3 +403,56 @@ test("an explicitly associated edition updates the original album card using its
   current={...row,revision:"association-removed",link:"https://open.spotify.com/album/"+sid};
   assert.equal((await batch.run([{...row,revision:"fresh-attempt"}],{signal:new AbortController().signal})).written,0);
 });
+
+const coverFixture=(id,linkage,files)=>({data:[{type:"albums",id,relationships:{coverArt:{data:linkage}}}],
+  ...(files?{included:[{type:"artworks",id:"cover-1",attributes:{files}}]}:{})});
+const artRef={type:"artworks",id:"cover-1"};
+const artFile={href:"https://resources.tidal.com/images/test/640x640.jpg",meta:{width:640,height:640}};
+test("targeted TIDAL rerun follows only declared artwork and reuses the successful country for distinct albums",async()=>{
+ const {service,calls}=setup("spotify",u=>{
+   if(u.pathname==="/v2/users/me")return{data:{attributes:{country:"IT"}}};
+   assert.equal(u.searchParams.get("countryCode"),"IT");
+   if(u.pathname==="/v2/artworks/cover-1")return{data:{...artRef,attributes:{files:[artFile]}}};
+   assert.equal(u.pathname,"/v2/albums");
+   const id=u.searchParams.get("filter[id]");return coverFixture(id,artRef,id==="82"?[artFile]:null);
+ });
+ const coverReadScope={targeted:true};
+ assert.equal((await service.linkedCatalogCover({provider:"tidal",id:"tidal:81"},{coverReadScope})).image,artFile.href);
+ assert.equal((await service.linkedCatalogCover({provider:"tidal",id:"tidal:82"},{coverReadScope})).image,artFile.href);
+ assert.deepEqual(calls.map(x=>x.pathname),["/v2/users/me","/v2/albums","/v2/artworks/cover-1","/v2/albums"]);
+ assert.equal(service.provider,"spotify");
+});
+for(const kind of ["whole-collection","wrong-album","no-link","two-links","bad-link","already-small","wrong-artwork","missing-artwork","auth-changed"]){
+ test("exact artwork boundary: "+kind,async()=>{
+  const {service,calls}=setup("spotify",(u,_o,disk)=>{
+   if(u.pathname==="/v2/users/me")return{data:{attributes:{country:"IT"}}};
+   if(u.pathname==="/v2/albums"){
+    const id=kind==="wrong-album"?"999":"81";
+    const refs=kind==="two-links"?[artRef,{...artRef,id:"cover-2"}]:kind==="bad-link"?{...artRef,id:"../cover"}:kind==="no-link"?null:artRef;
+    return coverFixture(id,refs,kind==="already-small"?[{...artFile,meta:{width:300,height:300}}]:null);
+   }
+   assert.equal(u.pathname,"/v2/artworks/cover-1");
+   if(kind==="missing-artwork")return new Response("{}",{status:404});
+   if(kind==="auth-changed")disk.setItem("accord-music-auth-revision-v1","changed");
+   return{data:{...artRef,id:kind==="wrong-artwork"?"cover-2":"cover-1",attributes:{files:[artFile]}}};
+  });
+  const result=service.linkedCatalogCover({provider:"tidal",id:"tidal:81"},{coverReadScope:{targeted:kind!=="whole-collection"}});
+  if(kind==="auth-changed")await assert.rejects(result,/cambiato/);
+  else assert.equal(await result,null);
+  assert.equal(calls.length,["wrong-artwork","missing-artwork","auth-changed"].includes(kind)?3:2);
+ });
+}
+test("a new batch, account revision or token never inherits TIDAL country",async()=>{
+ const {service,calls,disk}=setup("spotify",u=>{
+  if(u.pathname==="/v2/users/me")return {data:{attributes:{country:disk.getItem("test-country")??"IT"}}};
+  return coverFixture(u.searchParams.get("filter[id]"),artRef,[artFile]);
+ });
+ const coverReadScope={targeted:true}, lookup=(id,scope=coverReadScope)=>service.linkedCatalogCover({provider:"tidal",id:"tidal:"+id},{coverReadScope:scope});
+ await lookup("81"); await lookup("82");
+ disk.setItem("test-country","US");disk.setItem("accord-music-auth-revision-v1","new");
+ await lookup("83");
+ disk.setItem("test-country","FR");disk.setItem("accord-tidal-token-v1",JSON.stringify({clientId:"tidal-client",access_token:"new-token",expires:Date.now()+3600_000}));
+ await lookup("84");await lookup("85",{targeted:true});
+ assert.equal(calls.filter(x=>x.pathname==="/v2/users/me").length,4);
+ assert.deepEqual(calls.filter(x=>x.pathname==="/v2/albums").map(x=>x.searchParams.get("countryCode")),["IT","IT","US","FR","FR"]);
+});

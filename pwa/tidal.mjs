@@ -36,6 +36,7 @@ export function createMusicServiceGate(storage) {
 const PUBLIC_PATHS = [
   [/^(albums|tracks)$/, ["GET"]],
   [/^(albums|artists|tracks)\/[1-9][0-9]*$/, ["GET"]],
+  [/^artworks\/[A-Za-z0-9][A-Za-z0-9-]{0,95}$/, ["GET"]],
   [/^albums\/[1-9][0-9]*\/relationships\/(artists|coverArt|items|similarAlbums)$/, ["GET"]],
   [/^artists\/[1-9][0-9]*\/relationships\/(albums|similarArtists)$/, ["GET"]],
   [/^tracks\/[1-9][0-9]*\/relationships\/(albums|artists|similarTracks)$/, ["GET"]],
@@ -180,6 +181,8 @@ export function createTidalTransport({
         const target=new URL(url);
         if(method==="GET"&&target.pathname==="/v2/albums"&&/^[1-9][0-9]{0,31}$/.test(target.searchParams.get("filter[id]")??"")){
           Object.assign(error,{scope:"linked-album",status:result.status});
+        } else if(method==="GET"&&target.pathname.startsWith("/v2/artworks/")){
+          Object.assign(error,{scope:"linked-artwork",status:result.status});
         } else if(method==="GET"&&target.pathname==="/v2/users/me"){
           Object.assign(error,{scope:"catalog-profile",status:result.status});
         }
