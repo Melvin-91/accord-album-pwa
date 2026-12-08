@@ -155,3 +155,92 @@ test("only exact catalog endpoint failures are tagged for linked-cover queue",as
   await assert.rejects(service.linkedCatalogCover({provider:"tidal",id:"tidal:8"}),e=>!e.scope);
   assert.equal(calls.length,1);
 });
+test("linked TIDAL renews an expired existing session while Spotify is selected, without switching",async()=>{
+  for(const selected of ["spotify","qobuz"]){
+    const {service,calls,disk}=setup(selected,(u,options)=>{
+      if(u.origin==="https://auth.tidal.com"){
+        assert.equal(options.method,"POST");
+        assert.equal(options.body.get("grant_type"),"refresh_token");
+        return {access_token:"renewed",expires_in:3600};
+      }
+      assert.equal(options.headers.Authorization,"Bearer renewed");
+      if(u.pathname==="/v2/users/me")return {data:{attributes:{country:"IT"}}};
+      return {data:[]};
+    });
+    disk.setItem("accord-tidal-token-v1",JSON.stringify({
+      clientId:"tidal-client",access_token:"expired",refresh_token:"fixture-refresh",expires:1
+    }));
+    assert.equal(await service.linkedCatalogCover({provider:"tidal",id:"tidal:8"}),null);
+    assert.deepEqual(calls.map(u=>u.pathname),["/v1/oauth2/token","/v2/users/me","/v2/albums"]);
+    assert.equal(service.provider,selected);
+    assert.equal(JSON.parse(disk.getItem("accord-tidal-token-v1")).access_token,"renewed");
+  }
+});
+test("linked TIDAL discards a renewal arriving after account revision changes",async()=>{
+  const {service,calls,disk}=setup("spotify",(u,options,storage)=>{
+    assert.equal(u.pathname,"/v1/oauth2/token");
+    storage.setItem("accord-music-auth-revision-v1","changed-by-other-context");
+    return {access_token:"stale",expires_in:3600};
+  });
+  const prior=JSON.stringify({
+    clientId:"tidal-client",access_token:"expired",refresh_token:"fixture-refresh",expires:1
+  });
+  disk.setItem("accord-tidal-token-v1",prior);
+  await assert.rejects(service.linkedCatalogCover({provider:"tidal",id:"tidal:8"}),/cambiato/);
+  assert.equal(disk.getItem("accord-tidal-token-v1"),prior);
+  assert.equal(calls.length,1);
+});
+test("linked Spotify can renew an expired existing session while TIDAL is selected",async()=>{
+  const {service,calls,disk}=setup("tidal",(u,options)=>{
+    if(u.origin==="https://accounts.spotify.com"){
+      assert.equal(options.method,"POST");
+      assert.equal(options.body.get("grant_type"),"refresh_token");
+      return {access_token:"renewed",expires_in:3600};
+    }
+    assert.equal(options.headers.Authorization,"Bearer renewed");
+    return {id:sid,images:[]};
+  });
+  disk.setItem("accord-spotify-token-expires","1");
+  disk.setItem("accord-spotify-refresh-token","fixture-refresh");
+  assert.equal(await service.linkedCatalogCover({provider:"spotify",id:sid}),null);
+  assert.deepEqual(calls.map(u=>u.pathname),["/api/token","/v1/albums/"+sid]);
+  assert.equal(service.provider,"tidal");
+});
+
+test("linked Spotify retries an early 401 once using the existing refresh while TIDAL stays selected",async()=>{
+  const {service,calls,disk}=setup("tidal",(u,options,storage)=>{
+    storage.removeItem("accord-spotify-request-at-v1");
+    if (u.pathname==="/api/token"){
+      assert.equal(options.body.get("grant_type"),"refresh_token");
+      return {access_token:"renewed",expires_in:3600};
+    }
+    assert.equal(u.pathname,"/v1/albums/"+sid);
+    if(options.headers.Authorization==="Bearer test-access")return new Response(null,{status:401});
+    assert.equal(options.headers.Authorization,"Bearer renewed");
+    return {id:sid,images:[{width:640,height:640,url:"https://i.scdn.co/image/big"}]};
+  });
+  disk.setItem("accord-spotify-refresh-token","fixture-refresh");
+  assert.deepEqual(await service.linkedCatalogCover({provider:"spotify",id:sid}),{id:sid,image:"https://i.scdn.co/image/big"});
+  assert.deepEqual(calls.map(u=>u.pathname),["/v1/albums/"+sid,"/api/token","/v1/albums/"+sid]);
+  assert.equal(service.provider,"tidal");
+});
+
+for(const mode of ["denied","repeat401","alreadyRenewed","accountChanged","noRefresh"]){
+  test("linked Spotify bounded renewal: "+mode,async()=>{
+    const {service,calls,disk}=setup("tidal",(u,options,storage)=>{
+      storage.removeItem("accord-spotify-request-at-v1");
+      if (u.pathname==="/api/token"){
+        if(mode==="accountChanged")storage.setItem("accord-music-auth-revision-v1","changed");
+        return {access_token:"renewed",expires_in:3600};
+      }
+      return new Response(null,{status:mode==="denied"?403:401});
+    });
+    if(mode!=="noRefresh")disk.setItem("accord-spotify-refresh-token","fixture-refresh");
+    if(mode==="alreadyRenewed")disk.setItem("accord-spotify-token-expires","1");
+    await assert.rejects(service.linkedCatalogCover({provider:"spotify",id:sid}),
+      mode==="accountChanged"?/Account cambiato/:{status:mode==="denied"?403:401});
+    assert.equal(calls.filter(u=>u.pathname==="/api/token").length,["denied","noRefresh"].includes(mode)?0:1);
+    assert.equal(calls.filter(u=>u.pathname.startsWith("/v1/albums/")).length,mode==="repeat401"?2:1);
+    if(mode==="accountChanged")assert.equal(disk.getItem("accord-spotify-access-token"),"test-access");
+  });
+}

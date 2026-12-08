@@ -1978,7 +1978,7 @@ test("offline shell versions include every local module and responsive dialogs k
   }
   for (const file of ["core.mjs?v=54",
     "music-app-links.mjs?v=8", "album-association.mjs?v=17", "music-library-choices.mjs?v=2",
-    "collection-services.mjs?v=27", "music-suggestion-filters.mjs?v=4",
+    "collection-services.mjs?v=28", "music-suggestion-filters.mjs?v=4",
     "command-icons.mjs?v=7", "ui.mjs?v=25", "tidal-preview.mjs?v=2",
     "physical-collection-ui.mjs?v=4"]) {
     assert.ok(active.includes(file));

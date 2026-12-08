@@ -421,7 +421,7 @@ export function createTidalAuth({ session, transport, crypto = globalThis.crypto
         redirect_uri: saved.redirect, code_verifier: saved.verifier, code }), saved.clientId, expectedRevision, expectedSharedRevision);
       return true;
     },
-    async access(clientId, { signal, allowRefresh = true } = {}) {
+    async access(clientId, { signal, allowRefresh = true, refreshTransport = transport } = {}) {
       signal?.throwIfAborted();
       clientId = String(clientId).trim();
       const saved = savedSession();
@@ -432,7 +432,7 @@ export function createTidalAuth({ session, transport, crypto = globalThis.crypto
       if (!allowRefresh) throw new Error("Sessione TIDAL da rinnovare nella normale app prima del collaudo.");
       if (!refreshing) {
         const expectedRevision = revision, expectedSharedRevision = sharedRevision();
-        refreshing = transport.token({ grant_type: "refresh_token", client_id: clientId,
+        refreshing = refreshTransport.token({ grant_type: "refresh_token", client_id: clientId,
           refresh_token: saved.refresh_token }, { signal }).then((value) => {
             signal?.throwIfAborted();
             return store({ ...saved, ...value }, clientId, expectedRevision, expectedSharedRevision);
