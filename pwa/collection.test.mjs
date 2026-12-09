@@ -1707,7 +1707,7 @@ test("the active shell contains only collection workflows and precaches its comp
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   const html = read("index.html"), app = read("collection-app.mjs"), sw = read("sw.js");
   assertAlbumEntryCached(html, sw);
-  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=34">/);
+  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=35">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/physical-collection\.css\?v=3">/);
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
   assert.match(html, /id="duplicates"/); assert.match(html, /Content-Security-Policy/);
@@ -1743,7 +1743,7 @@ test("the active shell contains only collection workflows and precaches its comp
 test("lazy cover images stay observable until their image has loaded", () => {
   const app = readFileSync(new URL("collection-app.mjs", import.meta.url), "utf8");
   const styles = readFileSync(new URL("collection.css", import.meta.url), "utf8");
-  const image = app.match(/const image = node\("img"[\s\S]*?\);/)[0];
+  const image = app.slice(app.indexOf("function albumCard(")).match(/const image = node\("img"[\s\S]*?\);/)[0];
   assert.doesNotMatch(image, /\bhidden:/);
   assert.match(app, /image\.classList\.add\("loaded"\)/);
   assert.match(styles, /\.artwork img \{[^}]*visibility:\s*hidden/);
