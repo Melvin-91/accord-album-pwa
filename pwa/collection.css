@@ -282,7 +282,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 300px; overflo
   text-decoration: none; overflow-wrap: anywhere; }
 .linked-cover-source img { display: block; min-inline-size: 0; max-inline-size: 100%; height: auto; }
 
-/* Cover progress and results belong to the preceding standard tool row. */
+/* Two choices under the same native disclosure; opening it never starts a search. */
+#qolCoverTools .collection-cover-actions{display:grid;gap:6px;padding:0 0 10px}
+#qolCoverTools .collection-cover-actions>button{width:100%;min-height:44px;text-align:left}
+
+/* Progress stays available even if the scope choices are collapsed. */
 #collectionTools .cover-search-feedback{padding:10px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 #collectionTools .cover-search-feedback>p{margin:0 0 8px}
 #collectionTools .cover-search-feedback>details{margin-top:8px}

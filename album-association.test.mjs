@@ -160,6 +160,54 @@ test("link chooser reads exact album metadata before confirmation and ignores ca
   } finally { globalThis.document = previous; }
 });
 
+test("TIDAL edition picker distinguishes no match from incomplete results and permits a manual remaster only", async () => {
+  const previous = globalThis.document;
+  class Node {
+    constructor() { this.children = []; this.events = {}; }
+    setAttribute() {}
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = [...nodes]; }
+    addEventListener(name, callback) { this.events[name] = callback; }
+    showModal() { this.open = true; }
+    close() { this.open = false; this.events.close?.(); }
+    remove() {}
+  }
+  globalThis.document = { createElement: () => new Node(), body: new Node() };
+  try {
+    const album = { ...source, artist: "Artista di prova", name: "Titolo di prova", year: "1996" };
+    const remaster = { ...candidate, artist: album.artist, name: "Titolo di prova (Remastered 2007)", year: "2007" };
+    const response = [page([], false), page([], true), page([remaster], false)];
+    const states = [], links = [];
+    let searched = 0, directReads = 0;
+    const dialog = openEditionChooser({ provider: "tidal", sourceAlbum: album,
+      query: album.artist + " " + album.name, observed: state => states.push(state),
+      search: async () => response[searched++], load: async id => { directReads++; assert.equal(id, remaster.id); return remaster; },
+      selected: row => links.push(row.id) });
+    const [, , search, link, status, results] = dialog.children[1].children;
+    await search.events.click();
+    assert.match(status.textContent, /Ricerca incompleta.*incolla il link/i);
+    assert.equal(results.children.length, 0);
+    await search.events.click();
+    assert.match(status.textContent, /Nessun album trovato.*incolla il link/i);
+    assert.equal(results.children.length, 0);
+    await search.events.click();
+    assert.match(status.textContent, /Risultati parziali/);
+    assert.equal(results.children.length, 1);
+    assert.deepEqual(states, ["incomplete", "missing", "incomplete"]);
+    assert.deepEqual(links, []);
+    link.children[0].value = remaster.url;
+    await link.children[1].events.click();
+    assert.equal(directReads, 1);
+    assert.equal(states.at(-1), "review");
+    assert.deepEqual(links, []);
+    results.children[0].children[1].events.click();
+    assert.deepEqual(links, [remaster.id]);
+    const plan = await prepareAssociations([album], {}, "tidal", async () => page([remaster]), undefined, undefined, null, [], {strict:true});
+    assert.equal(plan.rows[0].state, "review");
+    assert.equal(plan.rows[0].selected, null);
+  } finally { globalThis.document = previous; }
+});
+
 test("manual association saves without opening by default and opens only with explicit consent", () => {
   const previous = globalThis.document;
   class Node {
