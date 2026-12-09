@@ -461,7 +461,7 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
       guard();
       return result;
     },
-    async search(query, { signal: externalSignal, reference, criteria, chooseArtists, withCompleteness = false, renewRejectedProfile=false } = {}) {
+    async search(query, { signal: externalSignal, reference, criteria, chooseArtists, withCompleteness = false, renewRejectedProfile=false, manualEditionSearch=false } = {}) {
       query = query.trim();
       if (!query || query.length > 100) throw new Error("Inserisci titolo, artista o link album (massimo 100 caratteri).");
       const requestSignal = () => {
@@ -554,21 +554,25 @@ export function createCollectionServices({ storage, session: tabSession, pageUrl
           paths = [id ? `albums?${new URLSearchParams({ "filter[id]": id, countryCode, include: "artists" })}`
             : await tidal.searchPath(query, "albums", token, { countryCode, include, signal })];
         }
+        // Only the explicit edition chooser can expand; bulk and cover lookups keep their current budget.
+        const expandEditions = manualEditionSearch && !direct && !byTidalArtist;
+        const maxEditionItems = 50;
         const documents = [];
         for (const path of paths) {
           const page = await tidal.pages(path, token,
-            byTidalArtist ? { ...limits, signal } : { maxPages: 1, maxItems: 50, signal });
+            byTidalArtist ? { ...limits, signal } : { maxPages: expandEditions ? 3 : 1, maxItems: maxEditionItems, signal });
           if (byTidalArtist && !page.complete) {
             throw new Error("Discografia TIDAL non completa: raggiunto il limite di lettura.");
           }
-          complete &&= page.complete;
+          complete &&= page.complete && (!expandEditions || page.count <= maxEditionItems);
           documents.push(...page.documents);
         }
-        const ids = [...new Set(documents.flatMap(({ data }) => Array.isArray(data) ? data : [data])
+        const returnedIds = [...new Set(documents.flatMap(({ data }) => Array.isArray(data) ? data : [data])
           .map((row) => {
             if (row?.type !== "albums") throw new Error("Risultati album TIDAL non validi.");
             return tidalAlbumId(row.id);
           }))];
+        const ids = expandEditions ? returnedIds.slice(0, maxEditionItems) : returnedIds;
         const present = new Set(tidalAlbumRecords(documents).map((album) => album.id.slice(6)));
         const missing = ids.filter((id) => !present.has(id));
         for (let start = 0; start < missing.length; start += 20) {

@@ -104,7 +104,8 @@ export function openEditionChooser({ provider, load, selected, search, query = "
   const closeButton=document.createElement("button"); closeButton.type="button"; closeButton.setAttribute("aria-label","Chiudi"); closeButton.setAttribute("data-command-icon","close"); closeButton.addEventListener("click",()=>dialog.close()); header.append(heading,closeButton);
   const body=document.createElement("div"); body.className="suite-panel-body"; body.append(notice,searchLabel,catalog,label,status,results);
   dialog.append(header,body,actions); document.body.append(dialog);
-  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  const lifetime = new AbortController();
+  dialog.addEventListener("close", () => { lifetime.abort(); dialog.remove(); }, { once: true });
   cancel.addEventListener("click", () => dialog.close());
   const readCatalog = async (fromLink) => {
     if (read.disabled) return;
@@ -116,13 +117,13 @@ export function openEditionChooser({ provider, load, selected, search, query = "
       let page;
       if (fromLink) {
         const id = associationLinkId(provider, input.value);
-        const album = await load(id);
+        const album = await load(id,{signal:lifetime.signal});
         if (album?.id !== id) throw new Error("Il catalogo ha restituito un album diverso dal link.");
         page = { albums: [album], complete: true };
       } else {
         const text = searchInput.value.trim();
         if (!text) throw new Error("Inserisci artista o titolo da cercare.");
-        page = await search(text);
+        page = await search(text,{signal:lifetime.signal});
       }
       if (!dialog.open) return;
       if (page.albums.some(album => !validEdition(provider, album.id))) throw new Error("Risposta del catalogo con identita' album non valida.");

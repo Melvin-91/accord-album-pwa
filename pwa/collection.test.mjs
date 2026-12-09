@@ -1375,6 +1375,53 @@ test("catalog completeness is exposed for association checks without changing th
   assert.equal(incomplete.albums[0].id, "tidal:12");
   assert.equal(incomplete.complete, false);
 });
+test("manual TIDAL edition review can find the exact edition after the first page", async () => {
+  const links = "/v2/searchResults/opaque-result/relationships/albums?countryCode=IT&page%5Bcursor%5D=";
+  const f = tidalSearchFixture(({url}, doc) => {
+    if (!url.pathname.endsWith("/relationships/albums")) return null;
+    const cursor = url.searchParams.get("page[cursor]");
+    if (cursor === "second") return reply(doc);
+    return reply({ ...doc, data:[{...doc.data[0], id:"81", attributes:{...doc.data[0].attributes, title:"Unrelated edition"}}],
+      links:{next: {href: links+"second"}} });
+  });
+  const result = await f.services.search("Search Album", {withCompleteness:true, manualEditionSearch:true});
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.albums.map(a=>[a.id,a.name]), [["tidal:81","Unrelated edition"],["tidal:12","Search Album"]]);
+  assert.equal(f.calls.filter(({url})=>url.pathname.endsWith("/relationships/albums")).length,2);
+});
+test("manual TIDAL edition review is bounded and does not expand the automatic scan", async () => {
+  const links = "/v2/searchResults/opaque-result/relationships/albums?countryCode=IT&page%5Bcursor%5D=";
+  const fixture = () => tidalSearchFixture(({url},doc)=>{
+    if (!url.pathname.endsWith("/relationships/albums")) return null;
+    const i=Number(url.searchParams.get("page[cursor]") || 1);
+    return reply({...doc,data:[{...doc.data[0],id:String(80+i)}],
+      links:{next:links+(i+1)}});
+  });
+  for (const [manualEditionSearch, count] of [[false,1],[true,3]]) {
+    const f=fixture();
+    const result=await f.services.search("Search Album",{withCompleteness:true,manualEditionSearch});
+    assert.equal(result.complete,false);
+    assert.deepEqual(result.albums.map(a=>a.id),["tidal:81","tidal:82","tidal:83"].slice(0,count));
+    assert.equal(f.calls.filter(({url})=>url.pathname.endsWith("/relationships/albums")).length,count);
+  }
+  const f=tidalSearchFixture();
+  const result=await f.services.search("https://tidal.com/browse/album/12",{reference:true,withCompleteness:true,manualEditionSearch:true});
+  assert.deepEqual(result.albums.map(a=>a.id),["tidal:12"]);
+  assert.deepEqual(f.calls.map(({url})=>url.pathname),["/v2/users/me","/v2/albums"]);
+});
+test("manual TIDAL edition review stops paging on cancellation", async () => {
+  const controller = new AbortController();
+  const links = "/v2/searchResults/opaque-result/relationships/albums?countryCode=IT&cursor=";
+  const f = tidalSearchFixture(({url},doc)=>{
+    if (!url.pathname.endsWith("/relationships/albums")) return null;
+    if (url.searchParams.get("cursor")==="second") controller.abort(new Error("Fixture cancelled"));
+    return reply({...doc,links:{next:links+(url.searchParams.has("cursor")?"third":"second")}});
+  });
+  await assert.rejects(f.services.search("Search Album",{
+    withCompleteness:true,manualEditionSearch:true,signal:controller.signal,
+  }),/Fixture cancelled/);
+  assert.equal(f.calls.filter(({url})=>url.pathname.endsWith("/relationships/albums")).length,2);
+});
 test("TIDAL uses exact lookup only for the reference field, not a numeric title", async () => {
   const f = tidalSearchFixture();
   await assert.rejects(f.services.search("https://example.test/album/12", { reference: true }), /non valido/i);
@@ -1660,7 +1707,7 @@ test("the active shell contains only collection workflows and precaches its comp
   const read = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
   const html = read("index.html"), app = read("collection-app.mjs"), sw = read("sw.js");
   assertAlbumEntryCached(html, sw);
-  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=31">/);
+  assert.match(html, /<link rel="stylesheet" href="\.\/collection\.css\?v=32">/);
   assert.match(html, /<link rel="stylesheet" href="\.\/physical-collection\.css\?v=3">/);
   assert.doesNotMatch(html, /suggestionsPanel|playlistBuilderPanel|backupDialog|auditDialog|physicalOpen|app\.mjs\?v=124/);
   assert.match(html, /id="duplicates"/); assert.match(html, /Content-Security-Policy/);
