@@ -1,4 +1,4 @@
-import { createLinkedCoverBatch, prepareCoverRows, matchCoverTargetList } from "./album-cover-linked-queue.mjs?v=8";
+import { createLinkedCoverBatch, prepareCoverRows, matchCoverTargetList, coverRecoveryRows, keepCoverOutcome } from "./album-cover-linked-queue.mjs?v=9";
 import { catalogEditions, preferredCatalog, PREFERRED_CATALOG_KEY, CATALOGS, createEditionAvailability } from "./album-catalog-priority.mjs?v=1";
 import { linkedCoverPrecheck } from "./album-cover-linked.mjs?v=2";
 import { abortable } from "./service-requests.mjs?v=4";
@@ -6,7 +6,6 @@ import { RECOVERY_KEY, MAX_BACKUP_BYTES, openAlbumRecoveryStorage, recoveryDesti
 import {suiteFeedback,suiteSyncState,suiteConfirm,suiteInformation,installSuiteUpdate} from "./suite-interactions.mjs?v=2";
 import {readAppearance,applyAppearance,mountAppearance} from "./suite-accessibility.mjs?v=1";
 import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntents, readScoutWishlist, localWishIntents, wishObservation, wishText} from "./transfer-queue.mjs?v=6";
-import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
 import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=27";
@@ -1831,16 +1830,16 @@ function mountLinkedCoverSearch() {
     return checked?{width:checked.naturalWidth,height:checked.naturalHeight}:null;
   };
   let coverReadScope=null;
-  const batch=createLinkedCoverBatch({cache:covers,measure,current,
-    read:async(edition,options)=>(await services()).linkedCatalogCover(edition,{...options,coverReadScope}),
-    pausedUntil:row=>{
+  const pausedUntil=row=>{
       const key=[
         ["https://open.spotify.com/","accord-spotify-rate-limit-until-v1"],
         ["https://tidal.com/","accord-tidal-cooldown-until-v1"],
         ["https://play.qobuz.com/","accord-qobuz-cooldown-until-v1"],
       ].find(([prefix])=>row.link?.startsWith(prefix))?.[1];
       return key?Number(localStorage.getItem(key)):0;
-    },
+  };
+  const batch=createLinkedCoverBatch({cache:covers,measure,current,pausedUntil,
+    read:async(edition,options)=>(await services()).linkedCatalogCover(edition,{...options,coverReadScope}),
   });
   const prepareRow=async(row,signal,loaded)=>{
     // Read neither local nor remote images for rows already ruled out.
@@ -1915,9 +1914,9 @@ function mountLinkedCoverSearch() {
           progress.textContent=outcomes.size+" di "+rows.length+" album elaborati";
         },()=>stoppedDiscovery.add(source));
       };
-      const runCovers=async batchRows=>batch.run(batchRows,{signal:controller.signal,circuit,
+      const runCovers=async (batchRows,passCircuit=circuit,recovering=false)=>batch.run(batchRows,{signal:controller.signal,circuit:passCircuit,
         onEditionFound:id=>editionAvailability.found(id),onEditionMissing:id=>editionAvailability.notFound(id),onResult:(row,result)=>{
-        outcomes.set(row.id,result);
+        outcomes.set(row.id,recovering?result:keepCoverOutcome(outcomes.get(row.id),result));
         progress.textContent=outcomes.size+" di "+rows.length+" album elaborati";
       },onChange:change=>{
         const art=document.querySelector('.album-card[data-id="'+CSS.escape(change.albumId)+'"] .artwork img[data-id]');
@@ -1951,6 +1950,14 @@ function mountLinkedCoverSearch() {
           }).filter(Boolean);
           await runCovers(newEditions);
         }
+      }
+      const recover=coverRecoveryRows(refreshRows(initialSelections.filter(id=>{
+        const result=outcomes.get(id);
+        return result?.status==="provider_failed"||result?.status==="not_checked";
+      })),outcomes,{stopReasons:circuit.stopReasons,pausedUntil});
+      if(recover.length){
+        status.textContent="Riprovo le copertine rimaste per un errore temporaneo.";
+        await runCovers(recover,{unavailable:new Set(),temporaryFailures:new Map()},true);
       }
       render();
       const [updated,kept,unresolved]=renderCoverReport(rows,outcomes);
@@ -3143,5 +3150,3 @@ installSuiteUpdate({button:$("update"),script:"./sw.js",activation:"accord-activ
  suiteFeedback($("feedback"),message,state);
  if(state==="info" && updateBlocked())$("feedback").dataset.updateWait="true";
 }});
-
-installSuiteSwitch("https://music-wishlist-monitor.henryfelber.workers.dev/", message => report(message));

@@ -97,3 +97,32 @@ test("the pasted cover list uses only exact local identities and refuses ambiguo
  assert.deepEqual(r,{ids:["one","three"],unmatched:2,ambiguous:1,tooLong:false});
  assert.equal(matchCoverTargetList(Array(101).fill("ALFA · Disco").join("\n"),albums).tooLong,true);
 });
+
+test("an unchecked catalog is not hidden by another catalog's edition miss", async () => {
+  const {keepCoverOutcome}=await import("./album-cover-linked-queue.mjs");
+  const missing={status:"edition_missing",service:"Spotify"};
+  const timeout={status:"provider_failed",service:"TIDAL",reason:"timeout"};
+  const cooldown={status:"deferred",service:"TIDAL"};
+  assert.equal(keepCoverOutcome(missing,timeout),timeout);
+  assert.equal(keepCoverOutcome(timeout,missing),timeout);
+  assert.equal(keepCoverOutcome(timeout,cooldown),cooldown);
+  const updated={status:"updated",service:"Spotify"};
+  assert.equal(keepCoverOutcome(cooldown,updated),updated);
+});
+
+test("recovery selects at most 12 exact transient rows and avoids cooldown and account failures", async () => {
+  const {coverRecoveryRows}=await import("./album-cover-linked-queue.mjs");
+  const rows=Array.from({length:20},(_,i)=>({id:String(i),editions:[
+    {link:"https://open.spotify.com/album/ABCD000012345678901234",editionId:"spotify:ABCD000012345678901234"},
+    {link:"https://tidal.com/browse/album/"+(i+1),editionId:"tidal:"+(i+1)},
+  ]}));
+  const outcomes=new Map(rows.map(row=>[row.id,{status:"not_checked",reason:"timeout",service:"TIDAL"}]));
+  outcomes.set("0",{status:"updated"});
+  outcomes.set("1",{status:"provider_failed",reason:"access",service:"TIDAL"});
+  outcomes.set("2",{status:"deferred",service:"TIDAL"});
+  outcomes.set("3",{status:"provider_failed",reason:"temporarily_unavailable",service:"Spotify"});
+  const result=coverRecoveryRows(rows,outcomes,{stopReasons:new Map([["Spotify","access"]]),
+    pausedUntil:row=>row.id==="4"?101:100,now:()=>100});
+  assert.deepEqual(result.map(x=>+x.id),Array.from({length:12},(_,i)=>i+5));
+  assert.ok(result.every(x=>x.attempts.length===1&&x.attempts[0].editionId===x.editionId&&x.editionId.startsWith("tidal:")));
+});
