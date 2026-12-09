@@ -334,3 +334,21 @@ html[data-accord-app="album"]{scroll-padding-top:calc(52px + env(safe-area-inset
 [data-accord-suite] .album-selection-group+.album-selection-group{border-top:1px solid var(--line)}
 [data-accord-suite] .album-selection-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:8px}
 [data-accord-suite] .album-selection-group button{margin:0;min-width:0;min-height:44px}
+
+/* Compact Suite settings index: native disclosure keeps each existing control in place. */
+#settingsDialog .album-settings-list{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card)}
+#settingsDialog .album-settings-row{min-width:0;margin:0}
+#settingsDialog .album-settings-row+.album-settings-row{border-top:1px solid var(--line)}
+#settingsDialog .album-settings-row>summary{position:relative;display:grid;align-content:center;gap:4px;box-sizing:border-box;min-height:44px;padding:12px 42px 12px 16px;list-style:none;cursor:pointer;overflow-wrap:anywhere}
+#settingsDialog .album-settings-row>summary::-webkit-details-marker{display:none}
+#settingsDialog .album-settings-row>summary::marker{content:""}
+#settingsDialog .album-settings-row>summary::after{content:"";position:absolute;inset-inline-end:18px;top:50%;width:7px;height:7px;border:solid currentColor;border-width:2px 2px 0 0;color:var(--accent);transform:translateY(-50%) rotate(45deg);pointer-events:none}
+#settingsDialog .album-settings-row[open]>summary::after{transform:translateY(-65%) rotate(135deg)}
+#settingsDialog .album-settings-row>summary:focus-visible{outline-offset:-3px}
+#settingsDialog .album-settings-row-title{color:var(--accent);font-weight:650;line-height:1.35}
+#settingsDialog .album-settings-row-description{color:var(--muted);font-size:.875em;line-height:1.4}
+#settingsDialog .album-settings-row>.suite-settings-panel{border:0;border-top:1px solid var(--line);border-radius:0;padding:12px 16px;gap:8px}
+#settingsDialog #settingsAppearance #suiteAppearance>h3{display:none}
+
+/* Hide decorative glyphs only on labeled settings actions. Functional controls stay visible. */
+#settingsDialog [data-settings-text-only] :is(summary,button,a):not([data-command-icon])>.command-icon[aria-hidden="true"]{display:none}
