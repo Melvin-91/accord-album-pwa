@@ -14,7 +14,7 @@ import { createCollectionSync } from "./collection-sync.mjs?v=16";
 import { configureMusicAppLink, openAssociatedEditionDialog, setTidalAlbumLinkResolver,
   webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=8";
 import { editionLink, sourceIdentity } from "./music-continuity.mjs?v=13";
-import { associationUpdates, openAssociationDialog, openEditionChooser, prepareAssociations } from "./album-association.mjs?v=19";
+import { associationUpdates, openAssociationDialog, openEditionChooser, prepareAssociations } from "./album-association.mjs?v=20";
 import { LIBRARY_CHOICES_KEY, readLibraryChoices, changeLibraryChoice, manuallyUnavailable, recordAssociationChecks, libraryChoice } from "./music-library-choices.mjs?v=3";
 import { openTidalPreview } from "./tidal-preview.mjs?v=2";
 import { albumSearchMatch, shortReleaseKind } from "./music-suggestion-filters.mjs?v=4";
@@ -150,7 +150,7 @@ function report(message, error = false, state = error ? "error" : "info") {
   }
 }
 async function services() {
-  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=35")
+  if (!servicesPromise) servicesPromise = import("./collection-services.mjs?v=36")
     .then(({ createCollectionServices }) => createCollectionServices({
       storage: localStorage, session: sessionStorage, pageUrl: location.href }));
   return servicesPromise;
@@ -995,7 +995,7 @@ function albumCard(album, favorite, duration) {
         throw new Error("Associazione cambiata: riapri la scheda.");
       }
     } });
-  else open.addEventListener("click", () => report("Usa «Collega la raccolta» in Strumenti per trovare l’edizione."));
+  else open.addEventListener("click", () => report("Per trovare l’edizione, vai in Strumenti → Collegamenti ai cataloghi → Collega la raccolta."));
   const remove = node("button", "Rimuovi", { type: "button", "data-control": "remove", class: "secondary" });
   remove.addEventListener("click", () => run(() => confirmRemoval([album.id])));
   const management = node("div", "", { class: "dialog-actions" });
@@ -1577,8 +1577,8 @@ async function reviewCollectionAssociations(){
           return current;
         };
         const chooser=openEditionChooser({provider,sourceAlbum:album,query:album.artist+" "+album.name,searchNow:true,inspect:true,editionDetails:album=>client.releaseMetadata(album),
-          search:async (query)=>{guard();const page=await client.search(query,{withCompleteness:true});guard();return page;},
-          load:async id=>{guard();const found=await client.search(id,{reference:true});guard();return found.find(item=>item.id===id);},
+          search:async (query,{signal})=>{guard();const page=await client.search(query,{withCompleteness:true,manualEditionSearch:true,signal});guard();return page;},
+          load:async (id,{signal})=>{guard();const found=await client.search(id,{reference:true,signal});guard();return found.find(item=>item.id===id);},
           selected:edition=>{
             try{
               store.linkEdition(guard().id,provider,edition);
@@ -1601,6 +1601,7 @@ async function reviewCollectionAssociations(){
 }
 function mountCollectionAssociationTools(){
   if(albumRecoveryProfile())return;
+  $("qolAssociationTools").hidden=false;
   for(const [id,action] of [
     ["qolLinkCollection",async()=>{
       await checkCollectionAssociations({provider:coverService(),automatic:true});
@@ -1637,6 +1638,9 @@ for(const [buttonId,panelId] of [["openCollectionFilters","collectionFilters"],[
     panel.showModal();
   });
   panel.addEventListener("close",()=>{
+    if(panelId==="collectionTools"){
+      for(const id of ["qolListeningTools","qolAssociationTools","qolCoverTools"])$(id).open=false;
+    }
     if(scrollBeforePanel===null)return;
     const top=scrollBeforePanel;scrollBeforePanel=null;
     requestAnimationFrame(()=>{
@@ -1651,7 +1655,6 @@ function mountLinkedCoverSearch() {
   const listButton=$("qolCoverList"),coverTools=$("qolCoverTools");
   if(!button||!feedback||!coverTools||albumRecoveryProfile()){if($("qolCoverSelected"))$("qolCoverSelected").hidden=true;return;}
   coverTools.hidden=false;
-  $("collectionTools").addEventListener("close",()=>{coverTools.open=false;});
   const status=node("p","",{role:"status"});
   const progress=node("p","");
   progress.hidden=true;

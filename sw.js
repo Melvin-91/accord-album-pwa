@@ -1,9 +1,9 @@
-const CACHE = "accord-album-pwa-v6.6.18";
+const CACHE = "accord-album-pwa-v6.6.19";
 const FILES = [
   "./",
   "./index.html",
   "./collection.css?v=22",
-  "./collection.css?v=31",
+  "./collection.css?v=32",
   "./physical-collection.css?v=3",
   "./suite.css?v=15",
   "./suite-accessibility.mjs?v=1",
@@ -14,7 +14,7 @@ const FILES = [
   "./unified-library.mjs?v=1",
   "./core.mjs?v=54",
   "./core.mjs?v=51",
-  "./collection-app.mjs?v=116",
+  "./collection-app.mjs?v=117",
   "./collection-store.mjs",
   "./album-cover-linked.mjs",
   "./album-cover-linked.mjs?v=2",
@@ -50,7 +50,7 @@ const FILES = [
   "./collection-services.mjs?v=27",
   "./collection-services.mjs?v=28",
   "./collection-services.mjs?v=34",
-  "./collection-services.mjs?v=35",
+  "./collection-services.mjs?v=36",
   "./edition-comparison.mjs?v=5",
   "./music-suggestion-filters.mjs?v=4",
   "./music-suggestion-recipes.mjs?v=2",
@@ -69,7 +69,7 @@ const FILES = [
   "./music-app-links.mjs?v=5",
   "./music-app-links.mjs?v=7",
   "./music-app-links.mjs?v=8",
-  "./album-association.mjs?v=19",
+  "./album-association.mjs?v=20",
   "./music-library-choices.mjs?v=3",
   "./manifest.json?brand=album-658-brand",
   "./assets/malt_metal.ico",
