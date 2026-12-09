@@ -161,8 +161,16 @@ export function openEditionChooser({ provider, load, selected, search, query = "
         }
         results.append(row);
       }
-      status.textContent = `${page.albums.length} album trovati. Scegli un'edizione da associare.`
-        + (page.complete ? "" : " Risultati parziali: affina la ricerca se necessario.");
+      const count = page.albums.length;
+      if (!count) {
+        status.textContent = page.complete === true
+          ? "Nessun album trovato con questa ricerca. Riprova con il solo titolo o incolla il link dell’album."
+          : "Ricerca incompleta: non sappiamo se l’album è disponibile. Riprova o incolla il link dell’album.";
+      } else {
+        status.textContent = (count === 1 ? "1 album trovato." : `${count} album trovati.`)
+          + " Scegli un’edizione da associare."
+          + (page.complete === true ? "" : " Risultati parziali.");
+      }
     } catch (error) {
       if (dialog.open) {
         status.textContent = error.message;

@@ -563,7 +563,7 @@ test("active root/copy modules and tests match; precache covers modules, version
   assert.ok([sw.includes(`const CACHE = "accord-album-pwa-v${release}";`), sw.includes(`const CACHE = "accord-album-pwa-v${release}-d29-save-candidate";`)].some(Boolean));
   assert.match(html, /connect-src[^;]*https:\/\/openapi\.tidal\.com https:\/\/auth\.tidal\.com/);
   assert.match(html, /frame-src https:\/\/embed\.tidal\.com;/);
-  assertAlbumEntryCached(html, sw); assert.match(sw, /collection\.css\?v=30/);
+  assertAlbumEntryCached(html, sw); assert.match(sw, /collection\.css\?v=31/);
   assert.match(sw, /tidal\.mjs\?v=18/); assert.doesNotMatch(sw, /tidal-ui\.mjs/);
   for (const mirror of mirrors) {
     const mirrorHtml = readFileSync(new URL("index.html", mirror), "utf8");
@@ -577,9 +577,9 @@ test("active root/copy modules and tests match; precache covers modules, version
     assertAlbumImportCached(readFileSync(new URL("collection-app.mjs", mirror), "utf8"), mirrorWorker, "collection-sync.mjs");
     assertAlbumImportCached(readFileSync(new URL("collection-app.mjs", mirror), "utf8"), mirrorWorker, "collection-qol.mjs");
     assertAlbumImportCached(readFileSync(new URL("collection-app.mjs", mirror), "utf8"), mirrorWorker, "collection-store.mjs");
-    for (const file of ["collection.css?v=30", "collection-qol.mjs?v=4", "collection-qol.mjs?v=7", "command-icons.mjs?v=7", "core.mjs?v=54", "tidal.mjs?v=18", "tidal-preview.mjs?v=2",
+    for (const file of ["collection.css?v=31", "collection-qol.mjs?v=4", "collection-qol.mjs?v=7", "command-icons.mjs?v=7", "core.mjs?v=54", "tidal.mjs?v=18", "tidal-preview.mjs?v=2",
       "physical-collection.css?v=3", "physical-collection.mjs?v=2", "unified-library.mjs?v=1", "physical-collection-ui.mjs?v=4",
-      "qobuz.mjs?v=12", "music-app-links.mjs?v=8", "album-association.mjs?v=18", "music-library-choices.mjs?v=3", "service-requests.mjs?v=4",
+      "qobuz.mjs?v=12", "music-app-links.mjs?v=8", "album-association.mjs?v=19", "music-library-choices.mjs?v=3", "service-requests.mjs?v=4",
       "favorites-sync.mjs?v=1", "duration-sync.mjs?v=1", "collection-services.mjs?v=22", "music-suggestion-filters.mjs?v=4",
       "music-completion.mjs?v=7", "edition-comparison.mjs?v=5", "music-continuity.mjs?v=13", "ui.mjs?v=25"]) {
       assert.ok(mirrorWorker.includes(file), `${file} is cached by the PWA mirror at ${mirror}`);

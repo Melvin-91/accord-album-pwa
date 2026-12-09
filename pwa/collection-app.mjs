@@ -14,7 +14,7 @@ import { createCollectionSync } from "./collection-sync.mjs?v=16";
 import { configureMusicAppLink, openAssociatedEditionDialog, setTidalAlbumLinkResolver,
   webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=8";
 import { editionLink, sourceIdentity } from "./music-continuity.mjs?v=13";
-import { associationUpdates, openAssociationDialog, openEditionChooser, prepareAssociations } from "./album-association.mjs?v=18";
+import { associationUpdates, openAssociationDialog, openEditionChooser, prepareAssociations } from "./album-association.mjs?v=19";
 import { LIBRARY_CHOICES_KEY, readLibraryChoices, changeLibraryChoice, manuallyUnavailable, recordAssociationChecks, libraryChoice } from "./music-library-choices.mjs?v=3";
 import { openTidalPreview } from "./tidal-preview.mjs?v=2";
 import { albumSearchMatch, shortReleaseKind } from "./music-suggestion-filters.mjs?v=4";
@@ -1648,9 +1648,10 @@ for(const [buttonId,panelId] of [["openCollectionFilters","collectionFilters"],[
 }
 function mountLinkedCoverSearch() {
   const button=$("qolFindCovers"),feedback=$("qolCoverFeedback");
-  const listButton=$("qolCoverList");
-  if(!button||!feedback||albumRecoveryProfile()){if($("qolCoverSelected"))$("qolCoverSelected").hidden=true;return;}
-  button.hidden=false;listButton.hidden=false;
+  const listButton=$("qolCoverList"),coverTools=$("qolCoverTools");
+  if(!button||!feedback||!coverTools||albumRecoveryProfile()){if($("qolCoverSelected"))$("qolCoverSelected").hidden=true;return;}
+  coverTools.hidden=false;
+  $("collectionTools").addEventListener("close",()=>{coverTools.open=false;});
   const status=node("p","",{role:"status"});
   const progress=node("p","");
   progress.hidden=true;
@@ -1988,7 +1989,13 @@ $("qolSelectionActions").addEventListener("click",()=>{
 function setAlbumSelected(card, selected) {
   const id=card.dataset.id;
   if (selected) qolSelection.add(id);
-  else qolSelection.delete(id);
+  else if (qolSelection.delete(id) && !qolSelection.size) {
+    // When the last checkbox disappears, keep keyboard focus in the collection.
+    const restoreFocus=card.contains(document.activeElement);
+    setAlbumSelectionMode(false);
+    if (restoreFocus) $("qolMulti").focus({preventScroll:true});
+    return;
+  }
   card.toggleAttribute("data-album-selected",selected);
   const check=card.querySelector(".qol-select input");
   if (check) check.checked=selected;
@@ -2137,7 +2144,7 @@ $("qolStats").addEventListener("click",()=>run(async()=>{
  }
  await suiteInformation("Statistiche raccolta",[stats],{dialog:$("choiceDialog"),returnFocus:$("qolStats")});
 }));
-function scoutStatus(){ $("qolScoutStatus").textContent=scoutImported?"Backup importato il "+new Date(scoutImported.imported_at).toLocaleString("it-IT")+". Dati non in tempo reale.":"Nessun backup Scout importato."}scoutStatus();$("qolScoutFile").addEventListener("change",async()=>{try{const f=$("qolScoutFile").files[0];if(!f||f.size>5000000)throw Error("File non valido.");scoutImported=scoutSnapshot(JSON.parse(await f.text()));qolWrite("scout-import",scoutImported);scoutStatus();render()}catch(e){report(e.message,true)}finally{$("qolScoutFile").value=""}});$("qolScoutClear").addEventListener("click",()=>{scoutImported=null;qolWrite("scout-import",null);scoutStatus();render()});
+function scoutStatus(){ $("qolScoutStatus").textContent=scoutImported?"Copia locale aggiornata il "+new Date(scoutImported.imported_at).toLocaleString("it-IT")+". Dati non in tempo reale.":"Nessuna copia locale dei dati Scout."}scoutStatus();$("qolScoutFile").addEventListener("change",async()=>{try{const f=$("qolScoutFile").files[0];if(!f||f.size>5000000)throw Error("File non valido.");scoutImported=scoutSnapshot(JSON.parse(await f.text()));qolWrite("scout-import",scoutImported);scoutStatus();render()}catch(e){report(e.message,true)}finally{$("qolScoutFile").value=""}});$("qolScoutClear").addEventListener("click",()=>{scoutImported=null;qolWrite("scout-import",null);scoutStatus();render()});
 $("qolScoutRead").addEventListener("click",()=>run(async()=>{if(albumRecoveryProfile())throw Error("Profilo recuperato locale: collegamento a Scout disattivato.");scoutImported=await readScoutPersonal(localStorage.getItem("accord-album-token"));qolWrite("scout-import",scoutImported);scoutStatus();report("Dati Scout aggiornati in sola lettura.")}));
 $("qolArtExport").addEventListener("click",async()=>{if(!store||!await suiteConfirm("Esportare le schede degli album per Scout? Saranno incluse solo le copertine personali autorizzate, non gli accessi o le copertine dei servizi musicali."))return;const {visible}=collectionRows(store.state.albums,store.state.physical);const content=JSON.stringify(personalCards(visible,personalArt));const url=URL.createObjectURL(new Blob([content],{type:"application/json"})),link=node("a","",{href:url,download:"accord-schede-personali.json"});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)});
 $("qolActionsClose").addEventListener("click",()=>$("qolActionsDialog").close());$("qolActionsDialog").addEventListener("close",()=>{const origin=qolActionsOrigin;qolActionsOrigin=null;const active=document.activeElement,restoreFocus=!active||active===document.body||active===document.documentElement||origin?.options.contains(active)||$("qolActionsDialog").contains(active);if(origin?.options.isConnected){$("qolActionsBody").querySelector(".suite-supports")?.remove();for(const c of [...origin.options.children].slice(1))c.remove();if(origin.footer&&origin.card.isConnected)origin.card.insertBefore(origin.footer,origin.options);origin.options.append(...$("qolActionsBody").children)}else $("qolActionsBody").replaceChildren();render();if(restoreFocus&&!document.querySelector("dialog[open]"))[...$("albumList").children].find(c=>c.dataset.id===origin?.id)?.querySelector(".album-options>summary")?.focus({preventScroll:true})});
