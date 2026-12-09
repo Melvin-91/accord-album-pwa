@@ -1,5 +1,5 @@
 import { trackFavoriteEdits } from "./favorites-sync.mjs?v=1";
-import { physicalTouchKeys, scoutSupportKey } from "./transfer-queue.mjs?v=5";
+import { physicalTouchKeys, scoutSupportKey } from "./transfer-queue.mjs?v=6";
 import { ALBUM_STATES, validateAlbum, validateDocument, findCollectionAlbum, collectionAlbumIdentity } from "./core.mjs?v=54";
 import { catalogTarget } from "./music-completion.mjs?v=7";
 import { addPhysicalRecords, createPhysicalStore, PHYSICAL_KEY, physicalKey,
