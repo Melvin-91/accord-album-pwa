@@ -2561,7 +2561,10 @@ $("openSettings").addEventListener("click", () => run(async () => {
   $("settingsService").value = coverService();
   $("settingsAccessService").value = coverService();
   $("linkTarget").value = localStorage.getItem(MUSIC_LINK_TARGET_KEY) === "web" ? "web" : "app";
-  await serviceSettings(); $("settingsDialog").showModal();
+  await serviceSettings();
+  const settingsDialog = $("settingsDialog");
+  for (const row of settingsDialog.querySelectorAll(".album-settings-row details[open], .album-settings-row[open]")) row.open = false;
+  settingsDialog.showModal();
 }).then(() => {
   const dialog = $("settingsDialog");
   if (!dialog.open) return;

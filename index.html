@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#15191e">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://*.scdn.co https://*.spotifycdn.com https://resources.tidal.com https://static.qobuz.com; connect-src 'self' https://api.github.com https://api.spotify.com https://accounts.spotify.com https://openapi.tidal.com https://auth.tidal.com https://www.qobuz.com; frame-src https://embed.tidal.com; object-src 'none'; base-uri 'none'; form-action 'self'">
-  <title>Accord Album v6.6.19 · La mia raccolta</title>
+  <title>Accord Album v6.6.21 · La mia raccolta</title>
   <meta name="application-name" content="Accord Album"><meta name="apple-mobile-web-app-title" content="Accord Album">
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/accord-180.png?brand=album-658-brand">
   <link rel="icon" href="./assets/accord-192.png?brand=album-658-brand">
   <link rel="manifest" href="./manifest.json?brand=album-658-brand">
-  <link rel="stylesheet" href="./collection.css?v=32">
+  <link rel="stylesheet" href="./collection.css?v=34">
   <link rel="stylesheet" href="./physical-collection.css?v=3">
   <link rel="stylesheet" href="./suite.css?v=15">
 </head>
@@ -19,7 +19,7 @@
   <header class="topbar">
     <div class="brand">
       <img src="./assets/accord-180.png?brand=album-658-brand" width="48" height="48" alt="" aria-hidden="true">
-      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.6.19</span></div>
+      <div><h1>Accord Album</h1><span class="app-version" id="version">App attiva v6.6.21</span></div>
     </div>
     <div class="suite-header-actions"><span id="headerSyncState" class="sync-state">Sul dispositivo</span><a class="suite-companion" data-suite-companion href="https://music-wishlist-monitor.henryfelber.workers.dev/" aria-label="Apri Accord Scout"><svg class="command-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 7h13m-4-4 4 4-4 4M17 17H4m4-4-4 4 4 4"/></svg><span>Scout</span></a></div>
   </header>
@@ -168,25 +168,16 @@
   </dialog>
   <dialog id="settingsDialog" class="suite-panel" aria-labelledby="settingsTitle">
     <div class="dialog-heading"><h2 id="settingsTitle">Impostazioni</h2><button type="button" data-close="settingsDialog" aria-label="Chiudi" data-command-icon="close"></button></div>
-    <div class="suite-settings suite-panel-body">
+    <div class="suite-settings suite-panel-body" data-settings-text-only>
+    <div class="album-settings-list">
+    <details id="settingsAppearance" class="album-settings-row">
+      <summary><span class="album-settings-row-title">Aspetto e accessibilità</span> <span class="album-settings-row-description">Personalizza tema, testo e controlli.</span></summary>
     <section id="suiteAppearance" class="suite-settings-panel" aria-label="Aspetto e accessibilità"></section>
-    <details id="scoutOptionalData" class="filter-disclosure suite-settings-advanced">
-      <summary>Dati facoltativi di Scout</summary>
-      <div>
-        <p>Per le statistiche di wishlist e spesa. Gli acquisti si sincronizzano a parte: usa «Acquisti da Scout» solo quando c’è qualcosa da verificare.</p>
-        <button id="qolScoutRead" type="button" class="secondary">Aggiorna le statistiche da Scout</button>
-        <details class="filter-disclosure">
-          <summary>Importa, rimuovi o esporta un file</summary>
-          <label>Importa un file di Scout<input id="qolScoutFile" type="file" accept=".json,application/json"></label>
-          <button id="qolScoutClear" type="button" class="secondary">Rimuovi la copia locale dei dati Scout</button>
-          <button id="qolArtExport" type="button" class="secondary">Esporta schede personali per Scout</button>
-        </details>
-        <p id="qolScoutStatus" class="muted" role="status"></p>
-      </div>
     </details>
+    <details id="settingsSync" class="album-settings-row">
+      <summary><span class="album-settings-row-title">Sincronizzazione</span> <span class="album-settings-row-description">Collega la raccolta privata e gestisci gli aggiornamenti.</span></summary>
     <section class="suite-settings-panel">
-      <h3>Sincronizzazione</h3><p id="lastSync" class="muted"></p>
-      <p>Collega la tua raccolta privata per ritrovarla sugli altri dispositivi.</p>
+      <p id="lastSync" class="muted"></p>
       <details class="filter-disclosure suite-settings-advanced"><summary>Configura accesso alla raccolta</summary><div><form id="githubForm" class="suite-form">
         <label>Account GitHub<input id="owner" maxlength="39" autocomplete="off" required></label>
         <label>Codice di accesso GitHub<input id="githubToken" type="password" autocomplete="off"></label>
@@ -198,8 +189,10 @@
       <p id="albumAutoReceiveStatus" class="muted" role="status">Solo ricezione. Per inviare modifiche usa Sincronizza.</p>
       <p class="muted">L’accesso resta su questo dispositivo. I preferiti si aggiornano automaticamente quando sei online; usa Sincronizza per condividere le altre modifiche o risolvere eventuali conflitti.</p>
     </section>
+    </details>
+    <details id="settingsCatalogues" class="album-settings-row">
+      <summary><span class="album-settings-row-title">Servizi musicali</span> <span class="album-settings-row-description">Scegli il servizio preferito e gestisci gli accessi.</span></summary>
     <section class="suite-settings-panel">
-      <h3>Servizi musicali</h3>
       <label>Servizio preferito<select id="settingsService" aria-label="Servizio preferito"><option value="spotify">Spotify</option><option value="tidal">TIDAL</option><option value="qobuz">Qobuz</option></select></label>
       <p class="muted">Album prova prima questo servizio, poi gli altri.</p>
       <details class="filter-disclosure suite-settings-advanced"><summary>Gestisci gli accessi</summary><div>
@@ -217,13 +210,31 @@
       </div></details>
 
     </section>
+    </details>
+    <details id="settingsPlayback" class="album-settings-row">
+      <summary><span class="album-settings-row-title">Apertura degli album</span> <span class="album-settings-row-description">Scegli tra l’app musicale e il browser.</span></summary>
     <section class="suite-settings-panel">
-      <h3>Apertura degli album</h3>
       <label>Apri con<select id="linkTarget"><option value="app">App musicale installata</option><option value="web">Lettore nel browser</option></select></label>
-      <p class="muted">Scegli dove ascoltare gli album.</p>
     </section>
-    <section class="suite-settings-panel" aria-labelledby="musicBackupTitle">
-      <h3 id="musicBackupTitle">Backup musicale</h3>
+    </details>
+    <details id="scoutOptionalData" class="album-settings-row">
+      <summary><span class="album-settings-row-title">Dati facoltativi di Scout</span> <span class="album-settings-row-description">Gestisci statistiche di wishlist e spesa.</span></summary>
+      <div class="suite-settings-panel">
+        <p>Per le statistiche di wishlist e spesa. Gli acquisti si sincronizzano a parte: usa «Acquisti da Scout» solo quando c’è qualcosa da verificare.</p>
+        <button id="qolScoutRead" type="button" class="secondary">Aggiorna le statistiche da Scout</button>
+        <details class="filter-disclosure">
+          <summary>Importa, rimuovi o esporta un file</summary>
+          <label>Importa un file di Scout<input id="qolScoutFile" type="file" accept=".json,application/json"></label>
+          <button id="qolScoutClear" type="button" class="secondary">Rimuovi la copia locale dei dati Scout</button>
+          <button id="qolArtExport" type="button" class="secondary">Esporta schede personali per Scout</button>
+        </details>
+        <p id="qolScoutStatus" class="muted" role="status"></p>
+      </div>
+    </details>
+    <details id="settingsMusicBackup" class="album-settings-row">
+      <summary><span class="album-settings-row-title">Backup musicale</span> <span class="album-settings-row-description">Salva o verifica una copia della raccolta.</span></summary>
+    <section class="suite-settings-panel" aria-label="Backup musicale">
+
       <p>Copia album, note, preferiti, CD e vinili, edizioni, durate e copertine personali ammesse. Non copia gli accessi, i dati di Scout, le cache dei cataloghi o le operazioni in sospeso. I riferimenti alle copertine online non contengono le immagini.</p>
       <p>Il JSON non è cifrato: salvalo in un luogo privato e non condividerlo in chat. Puoi controllarlo qui senza modificare la raccolta.</p>
       <button id="musicBackupExport" type="button" class="secondary">Prepara backup musicale</button>
@@ -233,8 +244,10 @@
       <ul id="musicBackupCounts" aria-label="Contenuto della copia" hidden></ul>
       <button id="musicBackupRestore" type="button" disabled>Ripristina in questo profilo vuoto</button>
     </section>
+    </details>
+    <details id="settingsCredentials" class="album-settings-row">
+      <summary><span class="album-settings-row-title">Copia protetta degli accessi</span> <span class="album-settings-row-description">Crea o ripristina una copia cifrata.</span></summary>
     <section class="suite-settings-panel">
-      <h3>Copia protetta degli accessi</h3>
       <p>Salva una copia degli accessi nell’app File o su iCloud Drive. Verifica la copia prima di rimuovere l’app. Se un accesso è scaduto dovrai collegarti di nuovo.</p>
       <label>Password della copia (almeno 12 caratteri)<input id="credentialPassword" type="password" autocomplete="off" maxlength="1024"></label>
       <label>Ripeti la password per creare la copia<input id="credentialConfirm" type="password" autocomplete="off" maxlength="1024"></label>
@@ -245,8 +258,9 @@
       <p id="credentialStatus" role="status" aria-live="polite"></p>
       <p class="muted">La copia viene protetta sul dispositivo. Conserva il file e la password separatamente. Non condividere questi dati in chat.</p>
     </section>
-    <details class="collection-tools suite-settings-advanced">
-      <summary>Strumenti avanzati</summary><div>
+    </details>
+    <details id="settingsAdvancedTools" class="album-settings-row">
+      <summary><span class="album-settings-row-title">Strumenti avanzati</span> <span class="album-settings-row-description">Controlla metadati, durate e duplicati.</span></summary><div class="suite-settings-panel">
       <button id="reviewMetadata" type="button" class="secondary">Rivedi anomalie dei metadati</button>
       <button id="updateDurations" type="button" class="secondary">Completa durate mancanti</button>
       <button id="cancelDurations" type="button" class="secondary" hidden>Interrompi durate</button>
@@ -256,6 +270,7 @@
       <p class="muted">Controlla le copie trovate e conferma prima di unirle.</p>
       <button id="duplicates" type="button" class="secondary">Cerca duplicati</button>
     </div></details>
+    </div>
     </div>
   </dialog>
   <dialog id="duplicatesDialog" class="suite-panel" aria-labelledby="duplicatesTitle">
@@ -268,6 +283,6 @@
   <dialog id="choiceDialog" aria-label="Conferma operazione"></dialog>
   <dialog id="qolActionsDialog" class="suite-sheet suite-album-actions" aria-labelledby="qolActionsTitle"><div class="dialog-heading"><h2 id="qolActionsTitle">Gestisci album</h2><button type="button" id="qolActionsClose" aria-label="Chiudi" data-command-icon="close"></button></div><p id="actionFeedback" role="status" hidden></p><div id="qolActionsBody" class="suite-sheet-body"></div></dialog>
   <noscript>Attiva JavaScript per usare la raccolta. I dati locali non vengono modificati senza JavaScript.</noscript>
-  <script type="module" src="./collection-app.mjs?v=117"></script>
+  <script type="module" src="./collection-app.mjs?v=118"></script>
 </body>
 </html>
