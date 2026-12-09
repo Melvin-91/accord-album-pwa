@@ -35,6 +35,33 @@ export async function prepareCoverRows(rows,{signal,prepare,onProgress=()=>{},in
   await Promise.all(Array.from({length:Math.min(4,rows.length)},worker));
 }
 
+const recoverableCoverReasons=new Set(["timeout","temporarily_unavailable"]);
+
+// An exact-edition miss on one catalog does not prove that the others completed.
+export function keepCoverOutcome(previous,next) {
+  const ranks={deferred:3,not_checked:2,provider_failed:2};
+  if(!previous||["updated","personal","adequate","previous","changed","preserved","write_skipped"].includes(next.status))return next;
+  return (ranks[previous.status]??0)>=(ranks[next.status]??0)?previous:next;
+}
+
+// Pick a bounded second pass, without repeating working editions or touching
+// a catalog with an active cooldown or a terminal account failure.
+export function coverRecoveryRows(rows,outcomes,{stopReasons,pausedUntil,now=()=>Date.now(),limit=12}) {
+  const result=[];
+  for(const row of rows){
+    if(result.length>=limit)break;
+    const outcome=outcomes.get(row.id);
+    if(!outcome?.service||!["provider_failed","not_checked"].includes(outcome.status)
+      ||!recoverableCoverReasons.has(outcome.reason))continue;
+    const stop=stopReasons?.get(outcome.service);
+    if(stop&&!recoverableCoverReasons.has(stop))continue;
+    const edge=row.editions?.find(item=>coverProvider(item.link)===outcome.service);
+    if(!edge||pausedUntil({...row,...edge})>now())continue;
+    result.push({...row,...edge,attempts:[edge]});
+  }
+  return result;
+}
+
 export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,now=()=>Date.now()}) {
   const completed=new Map();
   let active=false;
@@ -59,7 +86,7 @@ export function createLinkedCoverBatch({cache,read,measure,current,pausedUntil,n
         if(preliminary){report(preliminary);continue;}
         const edges=row.attempts??(row.editions?.length?row.editions:[row]);
         let last=null;
-        const miss=(status,service,reason)=>{last??={status,service,reason};};
+        const miss=(status,service,reason)=>{last=keepCoverOutcome(last,{status,service,reason});};
         for(const edge of edges){
           signal.throwIfAborted();
           const candidateRow={...row,link:edge.link,editionId:edge.editionId};
