@@ -5,12 +5,12 @@ import { abortable } from "./service-requests.mjs?v=4";
 import { RECOVERY_KEY, MAX_BACKUP_BYTES, openAlbumRecoveryStorage, recoveryDestination, exportAlbumMusic, inspectAlbumMusic, backupCounts, restoreAlbumMusic } from "./album-music-backup.mjs?v=1";
 import {suiteFeedback,suiteSyncState,suiteConfirm,suiteInformation,installSuiteUpdate} from "./suite-interactions.mjs?v=2";
 import {readAppearance,applyAppearance,mountAppearance} from "./suite-accessibility.mjs?v=1";
-import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntents, readScoutWishlist, localWishIntents, wishObservation, wishText} from "./transfer-queue.mjs?v=5";
+import {pendingTransfers, acknowledgeTransfers, queueWishIntent, flushWishIntents, readScoutWishlist, localWishIntents, wishObservation, wishText} from "./transfer-queue.mjs?v=6";
 import {installSuiteSwitch} from "./suite-switch.mjs?v=3";
 import { exportCredentials, decryptCredentials, restoreCredentials } from "./credential-backup.mjs?v=1";
 import { reconcileAlbumCards, validateAlbum } from "./core.mjs?v=54";
-import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=26";
-import { createCollectionSync } from "./collection-sync.mjs?v=16";
+import { createCollectionStore, createCollectionCoverCache } from "./collection-store.mjs?v=27";
+import { createCollectionSync } from "./collection-sync.mjs?v=17";
 import { configureMusicAppLink, openAssociatedEditionDialog, setTidalAlbumLinkResolver,
   webMusicLink, MUSIC_LINK_TARGET_KEY } from "./music-app-links.mjs?v=8";
 import { editionLink, sourceIdentity } from "./music-continuity.mjs?v=13";
@@ -2817,7 +2817,11 @@ async function refreshSuite(){
    const changed=!scoutLive||JSON.stringify([next.rows,next.pending,next.albumHeads,next.scoutHeads])!==JSON.stringify([scoutLive.rows,scoutLive.pending,scoutLive.albumHeads,scoutLive.scoutHeads]);scoutLive=next;
    for(const p of document.querySelectorAll("[data-suite-support]"))p.refreshSupport?.();
    if(changed)render();
-  }catch(e){/* Local intents are retained until a confirmed mailbox write. */}
+  }catch(e){
+   // A definite 401 on this shared token won't be fixed by retrying the other repo.
+   // Local intents remain queued until a confirmed mailbox write.
+   if(e?.name==="AccordGitHubUnauthorized")throw e;
+  }
   if(!canStart()){suiteRefreshQueued=true;return;}
   if(suitePhysicalDirty||localStorage.getItem("accord-suite:physical-pending")==="1"){
    if(await safePhysicalSync([],()=>{},false,true)){suitePhysicalDirty=false;localStorage.removeItem("accord-suite:physical-pending")}
@@ -2829,7 +2833,11 @@ async function refreshSuite(){
    lastFavoriteCheck=Date.now();
    if(needed){suiteSyncState($("headerSyncState"),"working");const ok=await safePhysicalSync([],()=>{},true,true);if(!ok){if(!canStart()){lastFavoriteCheck=0;suiteRefreshQueued=true;}suiteSyncState($("headerSyncState"),"pending");report("Preferiti salvati sul dispositivo. La condivisione è in attesa; se necessario usa Sincronizza.");}}
   }
- }catch{suiteSyncState($("headerSyncState"),"error");report("Sincronizzazione non disponibile. Le modifiche locali restano salvate.",true)}
+ }catch(e){
+  suiteSyncState($("headerSyncState"),"error");
+  const prefix=e?.name==="AccordGitHubUnauthorized"?e.message:"Sincronizzazione non disponibile.";
+  report(prefix+" Le modifiche locali restano salvate.",true);
+ }
  finally{suiteSyncBusy=false;clearUpdateWait();if(canStart()){for(const p of document.querySelectorAll("[data-suite-support]"))p.refreshSupport?.();if(suiteRefreshQueued)setTimeout(()=>void refreshSuite(),500)}}
 }
 async function chooseSupportAlbum(support, previous = null) {
@@ -2978,11 +2986,12 @@ async function refreshInbox(manual = false) {
       inbox.append(button);
     }
   } catch(e) {
-    const status=node("p");suiteFeedback(status,"Impossibile aggiornare i trasferimenti. Riprova.","error");
+    const auth=e?.name==="AccordGitHubUnauthorized";
+    const status=node("p");suiteFeedback(status,auth?"Aggiorna l’accesso GitHub in Impostazioni → Sincronizzazione.":"Impossibile aggiornare i trasferimenti. Riprova.","error");
     const details=node("details","",{class:"filter-disclosure suite-transfer-details"});details.append(node("summary","Dettagli tecnici"),node("p",e.message));
     inbox.hidden=false;
-    pendingNotice.hidden=false;pendingNotice.textContent="Acquisti Scout: verifica sincronizzazione";
-    inbox.replaceChildren(node("summary","Acquisti da Scout"),status,details);
+    pendingNotice.hidden=false;pendingNotice.textContent=auth?"Acquisti Scout: verifica accesso GitHub":"Acquisti Scout: verifica sincronizzazione";
+    inbox.replaceChildren(node("summary","Acquisti da Scout"),status,...(auth?[]:[details]));
   }
   finally {
     const retry = node("button","Aggiorna elenco",{type:"button",class:"secondary suite-transfer-refresh"}); retry.onclick=()=>void refreshInbox(true);

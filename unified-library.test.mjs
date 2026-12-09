@@ -758,3 +758,21 @@ test("unapplied favorite survives repeated unified sync, restart and album recov
  assert.deepEqual(remote.document().extensions.extra,{kept:true});
  assert.equal(remote.writes.length,writes);
 });
+
+test("Album reports rejected GitHub credentials only on a definite 401 response",async()=>{
+ for(const status of [401,403,404,429]){
+  const storage=disk(),store=createCollectionStore(storage),calls=[];
+  const sync=createCollectionSync({storage,store,covers,unified:true,async fetch(_url,opts){
+   calls.push(opts.method);
+   return Response.json({message:"private body omitted"},{status,headers:status===429?{"Retry-After":"60"}:{}});
+  }});
+  await assert.rejects(sync.previewInitialLibrary(),error=>{
+   assert.equal(error.name==="AccordGitHubUnauthorized",status===401);
+   assert.doesNotMatch(error.message,/private body omitted/);
+   if(status===401)assert.match(error.message,/Impostazioni → Sincronizzazione/);
+   return true;
+  });
+  assert.deepEqual(calls,["GET"]);
+  assert.equal(storage.getItem(COLLECTION_KEY),null);
+ }
+});

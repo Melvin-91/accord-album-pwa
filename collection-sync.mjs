@@ -1,5 +1,5 @@
 import { FAVORITES_KEY, favoriteDocument, readFavoriteDocument, reconcileFavorites, favoritePending } from "./favorites-sync.mjs?v=1";
-import { SCOUT_ORIGIN_KEY, physicalTouchKeys, readScoutOrigins, sealScoutOrigins, reconcileScoutTransfers } from "./transfer-queue.mjs?v=5";
+import { albumGitHubAuthError, SCOUT_ORIGIN_KEY, physicalTouchKeys, readScoutOrigins, sealScoutOrigins, reconcileScoutTransfers } from "./transfer-queue.mjs?v=6";
 import { createSyncDocument, threeWayMerge, decodeCoverArchive, encodeCoverArchive,
   findCollectionAlbum, archiveAlbumNoteVersions } from "./core.mjs?v=54";
 import { validateDurationDocument, validateDurationEntries, durationDocument, mergeDurations } from "./duration-sync.mjs?v=1";
@@ -122,6 +122,7 @@ export function createCollectionSync({ storage, store, covers, unified = false, 
         }
       }
       assertAfterResponse();
+      if (response.status === 401) throw albumGitHubAuthError();
       if (missing && response.status === 404) return null;
       if (!response.ok) {
         if (response.headers.get("Retry-After") || response.headers.get("X-RateLimit-Remaining") === "0") {

@@ -71,13 +71,20 @@ export function adoptLegacyWishRows(box,received){
  }
  box.sent=box.sent.filter(x=>!ack.has(x.id));
 }
+export function albumGitHubAuthError() {
+  const error = new Error("Accesso GitHub non valido. Aggiorna il token in Impostazioni → Sincronizzazione.");
+  error.name = "AccordGitHubUnauthorized";
+  return error;
+}
 async function request(repo, suffix, options = {}) {
   const token = localStorage.getItem("accord-album-token");
   if (!token || localStorage.getItem("accord-album-owner")?.toLowerCase() !== owner.toLowerCase())
     throw Error("Configura in Album l’account GitHub della suite per usare i trasferimenti.");
-  return fetch("https://api.github.com/repos/" + owner + "/" + repo + suffix, {
+  const response = await fetch("https://api.github.com/repos/" + owner + "/" + repo + suffix, {
     ...options, redirect:"error", cache:"no-store", headers:{Authorization:"Bearer " + token, Accept:"application/vnd.github+json","Content-Type":"application/json"}
   });
+  if (response.status === 401) throw albumGitHubAuthError();
+  return response;
 }
 async function read(repo, ref="main") {
   const meta = await request(repo,"");
