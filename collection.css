@@ -352,3 +352,24 @@ html[data-accord-app="album"]{scroll-padding-top:calc(52px + env(safe-area-inset
 
 /* Hide decorative glyphs only on labeled settings actions. Functional controls stay visible. */
 #settingsDialog [data-settings-text-only] :is(summary,button,a):not([data-command-icon])>.command-icon[aria-hidden="true"]{display:none}
+
+/* Album detail is a top-layer page, independent of the collection grid. */
+[data-accord-suite] #qolActionsDialog.album-full-sheet {
+  inset: 0; margin: 0; width: 100%; max-width: none; height: 100%; height: 100dvh;
+  max-height: 100dvh; border: 0; border-radius: 0;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+#qolActionsDialog.album-full-sheet > * { width: min(100%, 680px); margin-inline: auto; }
+#qolActionsDialog.album-full-sheet .dialog-heading { position: sticky; inset-block-start: 0; z-index: 2; background: var(--surface); padding-block-end: 8px; justify-content: flex-start; flex-wrap: wrap; }
+#qolActionsDialog.album-full-sheet .dialog-heading > button { order: -1; width: auto; min-height: 44px; margin: 0; }
+#qolActionsDialog.album-full-sheet .dialog-heading h2 { flex: 1 1 170px; overflow-wrap: anywhere; }
+.album-sheet-hero { display: flex; align-items: center; gap: 16px; margin-block: 4px 12px; }
+.album-sheet-hero > div + div { min-width: 0; overflow-wrap: anywhere; }
+.album-sheet-art { width: 96px; height: 96px; flex: 0 0 96px; display: grid; place-items: center; background: var(--soft); border-radius: 12px; overflow: hidden; }
+.album-sheet-art img { width: 100%; height: 100%; object-fit: cover; }
+.album-sheet-initial { font-size: 2rem; }
+.album-sheet-more { margin-block: 12px; }
+.card-actions a.album-service-link { padding: 0; width: 44px; min-width: 44px; height: 44px; }
+
+[data-accord-suite] .album-service-link > .album-provider-mark { margin: 0; width: 22px; height: 22px; stroke: none; }

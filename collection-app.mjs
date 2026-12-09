@@ -90,18 +90,12 @@ const collectionFilters = (durations) => {
     durations: durationState ? (durations ?? store.durations()) : undefined,
     favoritesOnly: $("favoritesFilter").checked, favoriteIds: store.state.preferences.favoriteIds || [] };
 };
-function revealCollectionAlbum(id) {
-  if (!store.state.albums.some((album) => album.id === id)) throw new Error("Album non piu' presente.");
-  if (!revealedAlbum) revealOrigin = { scroll: scrollY, limit: visibleLimit };
-  revealedAlbum = id;
-  $("addDialog").close(); $("settingsDialog").close();
-  render();
-  requestAnimationFrame(() => {
-    const card = [...$("albumList").children].find((item) => item.dataset.id === id);
-    card?.querySelector(".album-options")?.setAttribute("open", "");
-    card?.querySelector("summary")?.focus({ preventScroll: true });
-    card?.scrollIntoView({ block: "center" });
-  });
+function revealCollectionAlbum(id, trigger = document.activeElement) {
+  const album = store.state.albums.find((item) => item.id === id);
+  if (!album) throw new Error("Album non più presente.");
+  const card = cards.get(id)?.element || albumCard(album,
+    (store.state.preferences.favoriteIds || []).includes(id), store.durations()[id], false);
+  openAlbumSheet(card, album, trigger, true);
 }
 const catalogInputs = { artist: "catalogArtist", title: "catalogTitle", reference: "catalogReference" };
 const catalogLabels = { artist: "Artista", title: "Titolo", reference: "Link/ID" };
@@ -912,13 +906,63 @@ function editAlbumDuration(id, trigger) {
     }
   }).catch((error) => { dialog.remove(); report(error.message, true); });
 }
-function albumCard(album, favorite, duration) {
+const serviceMarks = {
+  spotify: '<circle cx="12" cy="12" r="11" fill="currentColor"/><path d="M5.5 9c4.6-1.6 9.2-1.1 13.1 1.2M6.5 12.5c3.6-1.2 7.5-.8 10.8 1.1M7.4 15.7c2.8-.8 5.7-.5 8.3 1" stroke="var(--soft)" stroke-width="1.7" stroke-linecap="round" fill="none"/>',
+  tidal: '<path fill="currentColor" d="M0 8l4-4 4 4-4 4zm8 0 4-4 4 4-4 4zm8 0 4-4 4 4-4 4zm-8 8 4-4 4 4-4 4z"/>',
+  qobuz: '<circle cx="10.5" cy="10.5" r="8" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="10.5" cy="10.5" r="2" fill="currentColor"/><path d="M13.5 13.5 21 21" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>',
+};
+function openAlbumSheet(card, album, trigger, allowBusy = false) {
+  const dialog = $("qolActionsDialog");
+  if ((!allowBusy && busy) || dialog.open || qolActionsOrigin) return;
+  closeAlbumOptions();
+  const options = card.querySelector(".album-options"), footer = card.querySelector(".card-actions");
+  const controls = [...options.children].slice(1);
+  const primary = controls.filter(control => !control.classList.contains("suite-album-menu-group") && !control.classList.contains("qol-art-controls"));
+  const secondary = controls.filter(control => !primary.includes(control));
+  if (!secondary.some(control => control.classList.contains("qol-art-controls"))) {
+    const cover = node("button", "Copertina", { type: "button", class: "secondary", "aria-haspopup": "dialog" });
+    cover.addEventListener("click", () => editAlbumCover(card, album.artist, album.name, cover));
+    secondary.unshift(cover);
+  }
+  qolActionsOrigin = { options, id: album.id, footer, card, controls, returnFocus: trigger, coverUrl: null };
+  const origin = qolActionsOrigin;
+  dialog.classList.add("album-full-sheet");
+  $("qolActionsClose").textContent = "Indietro";
+  $("qolActionsClose").setAttribute("aria-label", "Indietro");
+  $("actionFeedback").hidden = true;
+  $("qolActionsTitle").textContent = album.name;
+  const hero = node("div", "", { class: "album-sheet-hero" });
+  const image = node("img", "", { alt: `Copertina di ${album.name}`, width: "96", height: "96", hidden: "", referrerpolicy: "no-referrer" });
+  const initial = node("span", album.name.slice(0, 1).toUpperCase(), { class: "album-sheet-initial", "aria-hidden": "true" });
+  const art = node("div", "", { class: "album-sheet-art" }); art.append(initial, image);
+  image.onload = () => { if (qolActionsOrigin === origin) { image.hidden = false; initial.hidden = true; } };
+  const currentArt = [...card.querySelectorAll(".artwork img")].reverse().find(item => item.naturalWidth && item.currentSrc);
+  const personal = personalArt[scoutIdentity(album.artist, album.name)];
+  const setLocalCover = (bytes) => {
+    if (!bytes || qolActionsOrigin !== origin) return;
+    origin.coverUrl = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+    image.src = origin.coverUrl;
+  };
+  if (validPersonalCover(personal)) setLocalCover(Uint8Array.from(atob(personal.split(",")[1]), c => c.charCodeAt(0)));
+  else if (currentArt) image.src = currentArt.currentSrc;
+  else if (!albumRecoveryProfile()) void covers.get(album.id).then(setLocalCover).catch(() => {});
+  const info = node("div");
+  info.append(node("p", album.artist), ...(album.year ? [node("p", album.year, { class: "muted" })] : []), footer);
+  hero.append(art, info);
+  const more = node("details", "", { class: "filter-disclosure album-sheet-more" });
+  more.append(node("summary", "Altre opzioni"), supportPanel(album.artist, album.name), ...secondary);
+  $("qolActionsBody").replaceChildren(hero, ...primary, more);
+  dialog.showModal();
+  dialog.scrollTop = 0;
+  $("qolActionsClose").focus({ preventScroll: true });
+}
+function albumCard(album, favorite, duration, observeArtwork = true) {
   const card = node("article", "", { class: "album-card", "data-id": album.id });
   const artwork = node("div", "", { class: "artwork" });
   artwork.append(node("span", album.name.slice(0, 1).toUpperCase(), { "aria-hidden": "true" }));
   const image = node("img", "", { alt: `Copertina di ${album.name}`, loading: "lazy", width: "240", height: "240",
     referrerpolicy: "no-referrer", "data-id": album.id, "data-hash": album.cover_sha256 || "" });
-  artwork.append(image); queueMicrotask(() => coverObserver.observe(image));
+  artwork.append(image); if (observeArtwork) queueMicrotask(() => coverObserver.observe(image));
   const favoriteButton = node("button", "", { type: "button", "data-command-icon": "heart",
     class: "favorite", "aria-pressed": String(favorite), "aria-label": `Preferito: ${album.name}`,
     title: favorite ? "Rimuovi dai preferiti" : "Aggiungi ai preferiti" });
@@ -979,9 +1023,9 @@ function albumCard(album, favorite, duration) {
   const footer = node("div", "", { class: "card-actions" }), preferred=coverService();
   const playback=preferredPlayback(album,preferred);
   const target=playback?.provider??preferred;
-  const open = node(playback ? "a" : "button", playback ? `Apri in ${musicServiceName(target)}` : "Collega album", {
-    ...(playback ? { rel: "noopener noreferrer" } : { type: "button", class: "secondary" }),
-    "aria-label": `${playback ? "Apri" : "Associa"} album ${album.name} su ${musicServiceName(target)}` });
+  const open = node(playback ? "a" : "button", playback ? "" : "Collega album", {
+    ...(playback ? { rel: "noopener noreferrer", class: "album-service-link", "data-service": target } : { type: "button", class: "secondary" }),
+    "aria-label": playback ? `Apri in ${musicServiceName(target)}: ${album.name}` : `Associa album ${album.name} su ${musicServiceName(target)}` });
   if (playback) configureMusicAppLink(open, playback.url, { storage: localStorage,
     query: `${album.artist} ${album.name}`, report,
     beforeOpen() {
@@ -995,7 +1039,15 @@ function albumCard(album, favorite, duration) {
         throw new Error("Associazione cambiata: riapri la scheda.");
       }
     } });
-  else open.addEventListener("click", () => report("Per trovare l’edizione, vai in Strumenti → Collegamenti ai cataloghi → Collega la raccolta."));
+  if (playback && open.hasAttribute("href")) {
+    open.dataset.commandIcon = "album-provider";
+    open.innerHTML = `<svg class="command-icon album-provider-mark" data-name="album-provider" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">${serviceMarks[target]}</svg>`;
+  } else if (playback) {
+    // Qobuz on iPhone can offer a clipboard action, not a direct app link.
+    open.classList.remove("album-service-link");
+    open.setAttribute("aria-label", `Copia artista e titolo per cercare in Qobuz: ${album.name}`);
+  }
+  if (!playback) open.addEventListener("click", () => report("Per trovare l’edizione, vai in Strumenti → Collegamenti ai cataloghi → Collega la raccolta."));
   const remove = node("button", "Rimuovi", { type: "button", "data-control": "remove", class: "secondary" });
   remove.addEventListener("click", () => run(() => confirmRemoval([album.id])));
   const management = node("div", "", { class: "dialog-actions" });
@@ -1017,7 +1069,10 @@ function albumCard(album, favorite, duration) {
     } catch (error) { report(error.message, true); }
   });
   management.append(openWith);remove.textContent="Rimuovi album";remove.classList.add("suite-danger");const danger=node("div","",{class:"suite-album-menu-group"});danger.append(remove);options.append(danger);footer.append(favoriteButton, open); card.append(footer, options);
-  options.querySelector("summary").addEventListener("click",event=>{event.preventDefault();if(busy||$("qolActionsDialog").open||qolActionsOrigin)return;closeAlbumOptions();const mosaic=$("qolView").value==="mosaic";qolActionsOrigin={options,id:album.id,footer:mosaic?footer:null,card};options.querySelector("summary").focus({preventScroll:true});$("actionFeedback").hidden=true;$("qolActionsTitle").textContent=album.name;$("qolActionsBody").replaceChildren(...(mosaic?[footer]:[]),...[...options.children].slice(1));const body=$("qolActionsBody");const supports=supportPanel(album.artist,album.name);body.insertBefore(supports,body.querySelector(".suite-album-menu-group"));body.append(danger);$("qolActionsDialog").showModal()});
+  options.querySelector("summary").addEventListener("click", event => {
+    event.preventDefault();
+    openAlbumSheet(card, album, event.currentTarget);
+  });
   return card;
 }
 function closeAlbumOptions(except = null) {
@@ -1202,7 +1257,7 @@ function renderResults() {
       physicalOptions.append(label);
     }
     row.append(physicalOptions);
-    const duplicate = store.duplicate(album), button = node("button", duplicate ? "Già presente: confronta" : "Aggiungi album", { type: "button", class:"primary-action" });
+    const duplicate = store.duplicate(album), button = node("button", duplicate ? "Confronta edizioni" : "Aggiungi album", { type: "button", class: duplicate ? "secondary" : "primary-action" });
     button.addEventListener("click", () => run(async () => {
       const formats = { cd: physical.cd.checked, vinyl: physical.vinyl.checked };
       const hasPhysical = formats.cd || formats.vinyl;
@@ -1238,12 +1293,12 @@ function renderResults() {
     if (duplicate) {
       const evidence = node("details");
       evidence.append(node("summary", "Perche' gia' presente?"), node("p", duplicate.reason, { class: "muted" }));
-      row.append(evidence);
-      const reveal = node("button", "Apri la copia in raccolta", { type: "button", class: "secondary" });
+      row.append(node("p", "Già in raccolta", { class: "muted" }));
+      const reveal = node("button", "Apri scheda", { type: "button", class: "primary-action", "aria-haspopup": "dialog" });
       reveal.addEventListener("click", () => {
-        try { revealCollectionAlbum(duplicate.album.id); } catch (error) { report(error.message, true); }
+        try { revealCollectionAlbum(duplicate.album.id, reveal); } catch (error) { report(error.message, true); }
       });
-      row.append(reveal);
+      row.append(reveal, evidence);
     }
     row.append(button); $("catalogResults").append(row);
   }
@@ -2150,7 +2205,33 @@ $("qolStats").addEventListener("click",()=>run(async()=>{
 function scoutStatus(){ $("qolScoutStatus").textContent=scoutImported?"Copia locale aggiornata il "+new Date(scoutImported.imported_at).toLocaleString("it-IT")+". Dati non in tempo reale.":"Nessuna copia locale dei dati Scout."}scoutStatus();$("qolScoutFile").addEventListener("change",async()=>{try{const f=$("qolScoutFile").files[0];if(!f||f.size>5000000)throw Error("File non valido.");scoutImported=scoutSnapshot(JSON.parse(await f.text()));qolWrite("scout-import",scoutImported);scoutStatus();render()}catch(e){report(e.message,true)}finally{$("qolScoutFile").value=""}});$("qolScoutClear").addEventListener("click",()=>{scoutImported=null;qolWrite("scout-import",null);scoutStatus();render()});
 $("qolScoutRead").addEventListener("click",()=>run(async()=>{if(albumRecoveryProfile())throw Error("Profilo recuperato locale: collegamento a Scout disattivato.");scoutImported=await readScoutPersonal(localStorage.getItem("accord-album-token"));qolWrite("scout-import",scoutImported);scoutStatus();report("Dati Scout aggiornati in sola lettura.")}));
 $("qolArtExport").addEventListener("click",async()=>{if(!store||!await suiteConfirm("Esportare le schede degli album per Scout? Saranno incluse solo le copertine personali autorizzate, non gli accessi o le copertine dei servizi musicali."))return;const {visible}=collectionRows(store.state.albums,store.state.physical);const content=JSON.stringify(personalCards(visible,personalArt));const url=URL.createObjectURL(new Blob([content],{type:"application/json"})),link=node("a","",{href:url,download:"accord-schede-personali.json"});document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)});
-$("qolActionsClose").addEventListener("click",()=>$("qolActionsDialog").close());$("qolActionsDialog").addEventListener("close",()=>{const origin=qolActionsOrigin;qolActionsOrigin=null;const active=document.activeElement,restoreFocus=!active||active===document.body||active===document.documentElement||origin?.options.contains(active)||$("qolActionsDialog").contains(active);if(origin?.options.isConnected){$("qolActionsBody").querySelector(".suite-supports")?.remove();for(const c of [...origin.options.children].slice(1))c.remove();if(origin.footer&&origin.card.isConnected)origin.card.insertBefore(origin.footer,origin.options);origin.options.append(...$("qolActionsBody").children)}else $("qolActionsBody").replaceChildren();render();if(restoreFocus&&!document.querySelector("dialog[open]"))[...$("albumList").children].find(c=>c.dataset.id===origin?.id)?.querySelector(".album-options>summary")?.focus({preventScroll:true})});
+$("qolActionsClose").addEventListener("click", () => $("qolActionsDialog").close());
+$("qolActionsDialog").addEventListener("close", () => {
+  const origin = qolActionsOrigin, dialog = $("qolActionsDialog"), body = $("qolActionsBody");
+  qolActionsOrigin = null;
+  if (origin?.coverUrl) URL.revokeObjectURL(origin.coverUrl);
+  const active = document.activeElement;
+  const restoreFocus = !active || active === document.body || active === document.documentElement
+    || origin?.options.contains(active) || dialog.contains(active);
+  if (origin?.options.isConnected) {
+    for (const child of [...origin.options.children].slice(1)) child.remove();
+    if (origin.footer && origin.card.isConnected) origin.card.insertBefore(origin.footer, origin.options);
+    if (origin.controls) origin.options.append(...origin.controls);
+    else {
+      body.querySelector(".suite-supports")?.remove();
+      origin.options.append(...body.children);
+    }
+  }
+  body.replaceChildren();
+  dialog.classList.remove("album-full-sheet");
+  $("qolActionsClose").textContent = "";
+  $("qolActionsClose").setAttribute("aria-label", "Chiudi");
+  render();
+  if (origin?.returnFocus?.isConnected && (restoreFocus || $("addDialog").open)) origin.returnFocus.focus({ preventScroll: true });
+  else if (restoreFocus && !document.querySelector("dialog[open]")) {
+    [...$("albumList").children].find(card => card.dataset.id === origin?.id)?.querySelector(".album-options>summary")?.focus({ preventScroll: true });
+  }
+});
 $("qolGenreApply").addEventListener("click", async () => {
   if (busy || !store || $("choiceDialog").open) return;
   const openedStore = store;
